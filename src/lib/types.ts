@@ -17,6 +17,7 @@ export interface Recipe {
   description: string | null
   category: string
   base_flour_kg: number
+  pieces_per_batch: number
   dough_yield_g: number | null
   notes: string | null
   is_active: boolean

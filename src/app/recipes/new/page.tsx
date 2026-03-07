@@ -49,6 +49,7 @@ export default function NewRecipePage() {
   const [description, setDescription] = useState("")
   const [category, setCategory] = useState("pizza")
   const [baseFlourKg, setBaseFlourKg] = useState("1")
+  const [piecesPerBatch, setPiecesPerBatch] = useState("6")
   const [notes, setNotes] = useState("")
   const [saving, setSaving] = useState(false)
 
@@ -121,6 +122,7 @@ export default function NewRecipePage() {
         description: description || null,
         category,
         base_flour_kg: parseFloat(baseFlourKg),
+        pieces_per_batch: parseInt(piecesPerBatch) || 6,
         notes: notes || null,
       })
       .select()
@@ -210,10 +212,22 @@ export default function NewRecipePage() {
                 <Input
                   id="flour"
                   type="number"
-                  step="0.001"
-                  min="0.001"
+                  step="0.5"
+                  min="0.5"
                   value={baseFlourKg}
                   onChange={(e) => setBaseFlourKg(e.target.value)}
+                  required
+                />
+              </div>
+              <div>
+                <Label htmlFor="pieces">Počet pizz z dávky</Label>
+                <Input
+                  id="pieces"
+                  type="number"
+                  step="1"
+                  min="1"
+                  value={piecesPerBatch}
+                  onChange={(e) => setPiecesPerBatch(e.target.value)}
                   required
                 />
               </div>

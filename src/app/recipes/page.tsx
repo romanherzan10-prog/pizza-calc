@@ -106,7 +106,7 @@ export default function RecipesPage() {
                   </p>
                 )}
                 <div className="text-xs text-muted-foreground">
-                  Základ: {recipe.base_flour_kg} kg mouky
+                  {recipe.base_flour_kg} kg mouky → {recipe.pieces_per_batch || "?"} pizz
                 </div>
               </Link>
             ))}
