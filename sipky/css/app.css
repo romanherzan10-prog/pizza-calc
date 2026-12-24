@@ -163,6 +163,13 @@ input[type='range'] { width: 100%; height: 44px; accent-color: #FFC933; }
 .others:is(.n3, .n4, .n5, .n6, .n7) li { padding: 4px 10px; min-height: 46px; }
 .others:is(.n3, .n4, .n5, .n6, .n7) b { font-size: 28px; }
 .others:is(.n3, .n4, .n5, .n6, .n7) .nm { font-size: 15px; white-space: nowrap; }
+.ask { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; align-items: center; }
+.ask p { text-wrap: balance; font-size: 18px; font-weight: 650; line-height: 1.25; padding-left: 4px; }
+.ask .link { justify-self: end; font-size: 16px; padding: 0 4px; }
+.pick2 { min-height: 92px; border-radius: 12px; background: var(--text); color: var(--ink); display: flex; align-items: baseline; justify-content: center; gap: 10px; align-content: center; flex-wrap: wrap; line-height: 1; }
+.pick2 b { font-size: 60px; font-weight: 800; font-stretch: 60%; }
+.pick2 i { font-style: normal; font-size: 20px; font-weight: 600; }
+.pick2:active { background: #FFC933; }
 .acts { display: flex; gap: 8px; }
 .acts .soft { flex: 0 1 auto; min-height: 56px; }
 .acts .go { padding: 10px 12px; --f: #F3F0E4; }
@@ -231,6 +238,8 @@ input[type='range'] { width: 100%; height: 44px; accent-color: #FFC933; }
 .switch input:checked::after { transform: translateX(24px); background: var(--ink); }
 .how { padding-left: 22px; display: grid; gap: 8px; max-width: 62ch; }
 .toast { position: fixed; z-index: 9; left: 50%; bottom: calc(var(--sb) + 92px); transform: translateX(-50%); width: max-content; max-width: calc(100vw - 32px); padding: 12px 18px; border-radius: 12px; background: var(--text); color: var(--ink); font-weight: 600; }
+@media (max-height: 700px) { .ask ~ .camchip { display: none; } }
+@media (max-height: 620px) and (orientation: portrait) { .pick2 { min-height: 60px; } .pick2 b { font-size: 42px; } .ask .link { min-height: 44px; } .ask p { font-size: 16px; } .ask ~ .acts > * { min-height: 48px; } .ask ~ .acts .go { font-size: 17px; padding: 6px 10px; } .s-match .line { min-height: 0; } }
 /* při hře dole překážejí klávesy a tlačítka */
 .s-match .toast { bottom: auto; top: calc(var(--st) + 56px); pointer-events: none; }
 
@@ -259,6 +268,7 @@ input[type='range'] { width: 100%; height: 44px; accent-color: #FFC933; }
   .s-result .bar { position: absolute; right: 0; bottom: 0; left: 38%; }
   .s-result main { padding-bottom: 96px; }
   .sheet { left: 10%; right: 10%; }
+  .pick2 { min-height: 64px; } .pick2 b { font-size: 44px; } .ask .link { min-height: 44px; } .ask p { font-size: 16px; }
   .code { font-size: 54px; padding-block: 8px; margin-bottom: 10px; max-width: 420px; } .invite .big { margin: 0 0 10px; max-width: none; }
   .home .starts { grid-template-columns: repeat(8, 1fr); } .home .starts button { height: 56px; font-size: 32px; } .home .players { display: grid; grid-template-columns: 1fr 1fr; gap: 0 10px; }
   .bar { padding-block: 8px; } .bar .go { min-height: 48px; }

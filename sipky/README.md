@@ -10,7 +10,8 @@ Webová aplikace bez vlastního serveru a bez účtu: obraz z kamery neopouští
 3. Vybrat hru a hráče, zapnout kameru a zkontrolovat, že obrys sedí a dvacítka je nahoře.
 4. Házet. Po třetí šipce je vyndat, tím přijde na řadu další hráč.
 
-Když si kamera není jistá, políčko se označí a oprava je na jedno klepnutí. Všechno jde zadat i ručně.
+Když si kamera není jistá, nabídne dvě nejpravděpodobnější čísla a stačí klepnout na to správné. Otázka zůstane
+i po vyndání šipek a na odpověď počká i závěrečná šipka. Všechno jde zadat i ručně.
 
 ## Hry
 

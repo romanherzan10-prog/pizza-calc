@@ -81,7 +81,7 @@ export const addDart = (m, d, extra = {}) => { m.log.push({ t: 'd', d: { n: d.n,
 export const next = (m) => { m.log.push({ t: 'n' }); return m; };
 /** Zpět: ubere poslední šipku (i přes hranici kola). */
 export function undo(m) { while (m.log.length && m.log[m.log.length - 1].t === 'n') m.log.pop(); m.log.pop(); return m; }
-export function editDart(m, index, d) { const e = m.log[index]; if (e?.t === 'd') { m.log[index] = { t: 'd', d: { n: d.n, m: d.m }, fixed: true, ...(e.i ? { i: e.i, s: e.s } : {}) }; } return m; }
+export function editDart(m, index, d) { const e = m.log[index]; if (e?.t === 'd') { m.log[index] = { t: 'd', d: { n: d.n, m: d.m }, fixed: true, ...(e.i ? { i: e.i, s: e.s } : {}), ...(e.d.n === d.n && e.d.m === d.m && e.x !== undefined ? { x: e.x, y: e.y, auto: e.auto } : {}) }; } return m; }
 
 export const avg3 = (s) => (s.darts ? (s.pts / s.darts) * 3 : 0);
 export const first9 = (s) => (s.firstN ? (s.first / s.firstN) * 3 : 0);

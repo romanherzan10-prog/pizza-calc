@@ -12,7 +12,7 @@ import { Room } from './room.js';
 import { fullView } from './tracker.js';
 import { COLORS, addPerson, db, optionsOf, person, record, save, totals, unrecord } from './store.js';
 import { boardSVG, esc, fit, icon, num, plural } from './ui.js';
-import { Caller, script } from './voice.js';
+import { Caller, dartKey, script } from './voice.js';
 
 const root = document.getElementById('app'), $ = (q, r = document) => r.querySelector(q);
 const caller = new Caller(db.voice);
@@ -272,11 +272,33 @@ function onCam(e) {
   if (e.type === 'recovered') { toast('Telefon se pohnul, terč jsem našel znovu.'); return; }
   if (e.type === 'dart') {
     if (S.waiting || away(S.cur)) return;
-    throwDart(e.hit, { x: +e.board[0].toFixed(4), y: +e.board[1].toFixed(4), auto: 1, p: +e.p.toFixed(2), alt: e.p < 0.86 ? e.alt.slice(1, 3).filter((a) => a.p > 0.08).map((a) => label(a.d)) : [] });
+    throwDart(e.hit, { x: +e.board[0].toFixed(4), y: +e.board[1].toFixed(4), auto: 1, p: +e.p.toFixed(2), alt: e.p < 0.86 ? e.alt.slice(1, 3).filter((a, k) => (!k || a.p > 0.08) && !(M.cfg.o.bull === 'fat' && a.d.n === 25 && e.hit.n === 25)).map((a) => label(a.d)) : [] });
     try { snaps.set(M.log.length - 1, closeup(e)); if (snaps.size > 12) snaps.delete(snaps.keys().next().value); } catch { /* jen náhled */ }
   }
+  if (e.type === 'empty' && S.over && unsure()) { pulled = true; return; }
   if (e.type === 'empty' && !away(S.cur) && (S.turn.darts.length || S.legWin)) nextPlayer();
 }
+/** Nejstarší nejistá šipka z tohoto a předchozího kola, na kterou se má aplikace zeptat. */
+let pulled = false;
+function unsure() {
+  for (const T of [S.turns.filter((t) => t !== S.turn).at(-1), S.turn]) if (T && !remote(T.player)) { const k = T.darts.findIndex((e) => e.alt?.length); if (k >= 0) return { e: T.darts[k], k, T }; }
+  return null;
+}
+const say2 = (l) => (l === '0' ? 'Mimo' : l === 'BULL' ? 'Bull' : l), worth = (l) => { const d = parseLabel(l); return d.m > 1 && d.n !== 25 ? value(d) : ''; };
+function ask() {
+  const q = unsure(); if (!q) return ''; const { e, k, T } = q, now = label(e.d);
+  return `<section class="ask" aria-label="Nejistá šipka"><p>${T !== S.turn && S.players.length > 1 ? `${esc(S.players[T.player].name)}, ` : ''}${k + 1}. šipka: co padlo?</p><button class="link" data-a="edit" data-v="${e.log}" data-k="${k}">Něco jiného</button>
+    ${[now, e.alt[0]].map((l) => `<button class="pick2" data-a="pick" data-v="${l}" data-i="${e.log}"><b>${say2(l)}</b>${worth(l) ? `<i>${worth(l)}</i>` : ''}</button>`).join('')}</section>`;
+}
+/** Klepnutí na jedno ze dvou čísel: první potvrdí, co už je zapsané, druhé šipku opraví. */
+function pick(l, i) {
+  const d = parseLabel(l), was = M.log[i]; if (!was || was.t !== 'd') return; const same = was.d.n === d.n && was.d.m === d.m;
+  change(i, d); update(false); if (!same) caller.say(['fixed', dartKey(d)], { cut: true }); navigator.vibrate?.(18);
+  settled();
+}
+/** Šipky mohly být venku dřív, než přišla odpověď na závěrečnou šipku; hra pak hned pokračuje. */
+function settled() { if (pulled && !(S.over && unsure())) { pulled = false; if (!S.over) return nextPlayer(); } render(); }
+const change = (i, d) => (M.online ? play({ t: 'e', r: M.log[i].i, d: { n: d.n, m: d.m } }) : editDart(M, i, d));
 const camOn = () => cam.live && cam.state !== 'off';
 function camText() {
   if (!M?.cam) return ''; if (!cam.live) return 'Kamera je vypnutá';
@@ -294,15 +316,15 @@ function start() {
 }
 function resume() { caller.unlock(); M = db.live; if (M.online && room?.N !== db.net) openNet(db.net, true); if (M.online && !pull()) { db.live = null; save(); return render(); } const run = () => { M.cam = cam.live; enter(false); }; if (M.cam && !cam.live) camOpen(run); else run(); }
 function enter(fresh) {
-  awake(true); update(false); if (fresh) speak([{ k: 'turn', p: S.cur }], ['start']); go('match');
+  pulled = false;  awake(true); update(false); if (fresh) speak([{ k: 'turn', p: S.cur }], ['start']); go('match');
 }
 const canName = () => !!caller.voice();
 function speak(says, pre = [], cut = false) { caller.say([...pre, ...script(S, says, db.voice, canName())], { cut }); }
 function update(talk = true) {
   S = replay(M); S.game = M.cfg.game; db.live = S.over ? null : M; save();
   if (talk) speak(S.says); clearTimeout(bot); clearTimeout(auto);
-  if (S.over) { record(M, S); auto = setTimeout(() => { if (S?.over && screen === 'match') go('result'); }, 1900); return; }
-  if (M.online && db.history.at(-1)?.at === M.at) unrecord(M);
+  if (S.over) { record(M, S); if (!unsure()) auto = setTimeout(() => { if (S?.over && screen === 'match') go('result'); }, 1900); return; }
+  if (db.history.at(-1)?.at === M.at) unrecord(M);
   if (isBot(S.cur) && !S.legWin) bot = setTimeout(botStep, S.waiting ? 1500 : S.turn.darts.length ? 1150 : 1700);
   else if (S.waiting && !camOn() && !remote(S.cur)) auto = setTimeout(nextPlayer, S.legWin ? 6000 : 2400);
 }
@@ -340,6 +362,7 @@ function match() {
     </section></div>
     <aside class="side">
       ${others.length && !isC ? `<ul class="others n${others.length}">${others.map(([q, k]) => `<li ${fill(q)} class="${S.L.p[k].lives === 0 || S.L.p[k].out ? 'dead' : ''}"><span class="nm">${esc(q.name)}<small>${esc([legsText(q), S.view[k].sub].filter(Boolean).join(', '))}</small></span><b>${esc(S.view[k].main)}</b></li>`).join('')}</ul>` : ''}
+      ${ask()}
       ${manual && !away(S.cur) && !S.waiting ? keypad() : ''}
       ${M.cam ? `<p class="camchip${cam.live ? '' : ' off'}">${icon('cam')}<span>${camText()}</span></p>` : ''}
       ${M.online ? '<p class="netchip" role="status" hidden></p>' : ''}
@@ -359,7 +382,7 @@ function padSheet(index = null, k = null) {
   };
 }
 let editing = null;
-function entered(d) { mult = 1; if (editing !== null) { const i = editing; editing = null; if (M.online) play({ t: 'e', r: M.log[i].i, d: { n: d.n, m: d.m } }); else editDart(M, i, d); sheet = null; update(false); render(); caller.say(['fixed'], { cut: true }); toast('Opraveno'); } else { sheet = null; throwDart(d); if (S.over) render(); } }
+function entered(d) { mult = 1; if (editing !== null) { const i = editing; editing = null; change(i, d); sheet = null; update(false); settled(); caller.say(['fixed'], { cut: true }); toast('Opraveno'); } else { sheet = null; throwDart(d); if (S.over) render(); } }
 
 const menu = () => `<h2>Nabídka</h2><div class="list">
   <button data-a="mute">${icon(db.voice.on ? 'sound' : 'mute')}${db.voice.on ? 'Vypnout hlasatele' : 'Zapnout hlasatele'}</button>
@@ -444,9 +467,9 @@ const A = {
   menu: () => openSheet(menu), mute: () => { db.voice.on = !db.voice.on; if (!db.voice.on) caller.stop(); save(); closeSheet(); toast(db.voice.on ? 'Hlasatel zapnutý' : 'Hlasatel vypnutý'); },
   recam: () => { sheet = null; cam.stop(); camOpen(() => { M.cam = true; update(false); go('match'); }); }, uncam: () => { cam.stop(); M.cam = false; sheet = null; update(false); render(); },
   quit: () => { clearTimeout(bot); clearTimeout(auto); caller.stop(); cam.stop(); awake(false); go('home'); }, finish: finishFree,
-  undo: () => { if (M.online) { if (!play({ t: 'u', r: M.log.findLast((e) => e.t === 'd')?.i })) return; } else undo(M); caller.stop(); update(false); caller.say(['undo'], { cut: true }); render(); }, next: () => nextPlayer(),
+  undo: () => { pulled = false; if (M.online) { if (!play({ t: 'u', r: M.log.findLast((e) => e.t === 'd')?.i })) return; } else undo(M); caller.stop(); update(false); caller.say(['undo'], { cut: true }); render(); }, next: () => nextPlayer(),
   pad: () => { editing = null; mult = 1; if (M.cam) openSheet(padSheet()); }, edit: (v, b) => { editing = +v; mult = 1; openSheet(padSheet(+v, +b.dataset.k)); },
-  fix: (v, b) => { editing = +b.dataset.i; entered(parseLabel(v)); }, mult: (v) => { mult = mult === +v ? 1 : +v; render(); },
+  pick: (v, b) => pick(v, +b.dataset.i), fix: (v, b) => { editing = +b.dataset.i; entered(parseLabel(v)); }, mult: (v) => { mult = mult === +v ? 1 : +v; render(); },
   key: (v) => { const n = +v; entered(n === 0 ? dart(0, 0) : n === 50 ? dart(25, 2) : n === 25 ? dart(25, mult === 2 ? 2 : 1) : dart(n, mult)); },
   again: () => { if (M.online) { caller.unlock(); if (play({ t: 'again' }) && !room.ses.alive) toast('Odveta začne, jakmile ji soupeřův telefon potvrdí'); return; } const c = M.cfg; M = newMatch({ ...c, players: c.players.length > 1 ? [...c.players.slice(1), c.players[0]] : c.players, seed: 1 + (Date.now() % 1e6) }); M.cam = cam.live && setup().cam; snaps = new Map(); enter(true); },
   reopen: () => { if (M.online) { if (!play({ t: 'u', r: M.log.findLast((e) => e.t === 'd')?.i })) return; } else undo(M); unrecord(M); update(false); go('match'); },
