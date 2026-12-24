@@ -49,7 +49,7 @@ export class Camera {
   async refine(H, rad) { const [W, Hh] = this.size, im = this.grab(0, 0, W, Hh, W, Hh, (this.full ||= document.createElement('canvas'))); return this.ask('refine', { buf: im.data.buffer, w: W, h: Hh, H, rad }, [im.data.buffer]); }
   /** Přijme kalibraci a začne hlídat terč. Terč musí být prázdný. */
   async arm(cal, mm) {
-    this.cal = cal; this.onBoard = 0; this.blind = false; this.mm = mm; const [W, H] = this.size; this.roi = roiFor(cal.H, cal.rad, mm, W, H); const r = this.roi;
+    this.cal = cal; this.onBoard = 0; this.blind = false; this.mm = mm; const [W, H] = this.size; this.vw = W; this.roi = roiFor(cal.H, cal.rad, mm, W, H); const r = this.roi;
     await this.lock(true); await wait(250);
     const v = await this.ask('view', { view: { H: r.H, rad: cal.rad, mm, w: r.ow, h: r.oh, cx: r.cx, cy: r.cy, f: r.f } }); this.tilt = v.tilt;
     await this.rebase(); this.watch();
@@ -67,6 +67,9 @@ export class Camera {
     const diff = (a, b) => { let m = 0, s = 0; for (let i = 0; i < a.length; i += 3) s += a[i] - b[i]; s /= a.length / 3; for (let i = 0; i < a.length; i++) if (Math.abs(a[i] - b[i] - s) > 13) m++; return m; };
     const tick = async () => {
       if (this.loop !== key) return;
+      if (!busy && this.video.videoWidth && this.video.videoWidth !== this.vw) { // telefon se otočil, obraz má jiný rozměr
+        busy = true; this.setState('moved'); await this.recover(); busy = false; prev = null; setTimeout(tick, 1200); return;
+      }
       if (!busy && this.video.readyState >= 2 && !document.hidden) {
         const f = small();
         if (prev) {
