@@ -218,12 +218,15 @@ export function axes(view, D, M, max = 7) {
   return out;
 }
 
+/** Váhy výběru osy: jistota sítě, odklon od kolmice, vysvětlená změna, délka, letka na konci, příliš krátká, rozptyl. */
+export const WEIGHTS = [1, -3, 3, 1.4, 0.6, -1, -0.7];
+
 /** Vybere osu a konec hrotu. Rozhoduje síť, směr kolmice k terči a kolik změny šipka vysvětlí. */
 function traceDart(view, ref, cur, D, sh, M, group, net) {
   const { w } = view, all = []; let mass = 0;
   for (let i = 0; i < M.length; i++) if (M[i]) { const v = Math.min(D[i], 12); all.push(i % w, (i / w) | 0, v); mass += v; }
   const cand = axes(view, D, M), g = pca(group); if (g.ratio > 2.2 || !cand.length) cand.push(g);
-  const sdLen = Math.hypot(0.1, 0.14 / Math.sin(Math.max(0.2, view.tilt / 57.3)));
+  const sdLen = Math.hypot(0.1, 0.2 / Math.sin(Math.max(0.2, view.tilt / 57.3)));
   const test = (ax, fine = false) => {
     let s = localScale(view, ax.x, ax.y);
     // rozsah změny podél osy: u těla úzký pás, u letky širší
@@ -233,15 +236,21 @@ function traceDart(view, ref, cur, D, sh, M, group, net) {
     if (end < 0) return null; end = (end - 230) * s;
     const [qx, qy] = apply(view.inv, ax.x + ax.dx * end, ax.y + ax.dy * end), e0 = project(view.P, qx, qy, 0), e1 = project(view.P, qx, qy, 0.7), nominal = Math.max(45 * s, Math.hypot(e1[0] - e0[0], e1[1] - e0[1]));
     // hrubá kontrola směru: osa, která neodpovídá kolmici k terči, síť vůbec nepotřebuje
-    { const X = ax.x + ax.dx * (end - nominal), Y = ax.y + ax.dy * (end - nominal), [a, b] = apply(view.inv, X, Y), N = project(view.P, a, b, 0.7); if (Math.hypot(ax.x + ax.dx * end - N[0], ax.y + ax.dy * end - N[1]) > 0.75 * 0.7 * view.mm * s) return null; }
+    { const X = ax.x + ax.dx * (end - nominal), Y = ax.y + ax.dy * (end - nominal), [a, b] = apply(view.inv, X, Y), N = project(view.P, a, b, 0.7); if (Math.hypot(ax.x + ax.dx * end - N[0], ax.y + ax.dy * end - N[1]) > 0.95 * 0.7 * view.mm * s) return null; }
     let r = null, k = s;
     if (net) { k = localScale(view, ax.x + ax.dx * (end - 0.9 * nominal), ax.y + ax.dy * (end - 0.9 * nominal)); const views = []; for (const u of fine ? [0, 0.9, -0.9] : [0]) { const x = strip(view, u ? { ...ax, x: ax.x - ax.dy * u * k, y: ax.y + ax.dx * u * k } : ax, end, k, nominal, ref, cur, D, sh); views.push(x); if (fine) views.push(mirror(x)); } r = locate(net, views, { len: nominal / k, sd: sdLen }); }
     else { let q = 230 + Math.round(end / s), gap = 0, lo = q; for (; q > 0 && gap < 12; q--) if (bins[q] > thr) { lo = q; gap = 0; } else gap++; r = { t: end / s - (lo - 230), p: 0.4, sd: 5 }; }
     s = k; const tip = end - r.t * s, X = ax.x + ax.dx * tip, Y = ax.y + ax.dy * tip, [px, py] = apply(view.inv, X, Y); if (Math.hypot(px, py) > 1.5) return null;
     // odchylka od kolmice (rad) a podíl vysvětlené změny
     const N = project(view.P, px, py, 0.72), ex = ax.x + ax.dx * end, ey = ax.y + ax.dy * end, dev = Math.hypot(ex - N[0], ey - N[1]) / (0.72 * view.mm * s);
-    let got = 0; for (let i = 0; i < all.length; i += 3) { const fx = all[i] - ax.x, fy = all[i + 1] - ax.y, u = Math.abs(-fx * ax.dy + fy * ax.dx) / s, tt = (fx * ax.dx + fy * ax.dy - tip) / s, L = (end - tip) / s; if (tt > -5 && tt < L + 6 && u < (tt > 0.5 * L ? 24 : 5.5)) got += all[i + 2]; }
-    const score = 1.6 * Math.log(r.p + 0.02) - Math.min(9, (dev / 0.17) ** 2 / 2) + 4 * (got / mass) - (r.t < 14 ? 4 : 0);
+    let got = 0, tail = 0; const L = (end - tip) / s;
+    for (let i = 0; i < all.length; i += 3) {
+      const fx = all[i] - ax.x, fy = all[i + 1] - ax.y, u = Math.abs(-fx * ax.dy + fy * ax.dx) / s, tt = (fx * ax.dx + fy * ax.dy - tip) / s;
+      if (tt > -5 && tt < L + 6 && u < (tt > 0.5 * L ? 24 : 5.5)) got += all[i + 2];
+      if (u > 5.5 && u < 24 && tt > -8 && tt < L + 8) tail += tt > 0.5 * L ? all[i + 2] : -all[i + 2]; // letka patří na konec, ne k hrotu
+    }
+    const lr = Math.log(Math.max(r.t, 4) / (nominal / s)), feat = [Math.log(r.p + 0.02), Math.min(1, dev) ** 2, got / mass, Math.min(2, lr * lr), tail / mass, r.t < 14 ? 1 : 0, Math.log(r.sd + 0.5)];
+    const score = WEIGHTS.reduce((a, q, i) => a + q * feat[i], 0);
     return { score, ax, tipT: tip, endT: end, tip: [X, Y], end: [ex, ey], axis: [ax.dx, ax.dy], board: [px, py], s, sd: r.sd, sure: r.p, dev, cover: got / mass, lenmm: (end - tip) / s, len: (end - tip) / Math.max(1, Math.hypot(N[0] - X, N[1] - Y)), hit: hitAt(px, py, view.rad) };
   };
   // osa zpřesněná jen podle tenké části mezi hrotem a letkou (medián směrnic odolá překryvům)
@@ -256,8 +265,13 @@ function traceDart(view, ref, cur, D, sh, M, group, net) {
   const list = [];
   for (const c of cand) for (const sign of [1, -1]) { const o = test({ x: c.x, y: c.y, dx: c.dx * sign, dy: c.dy * sign }); if (o) list.push(o); }
   // nejlepší tři osy se zpřesní a posoudí důkladněji (víc pohledů na síť)
-  let best = null; list.sort((a, b) => b.score - a.score);
-  for (const c of list.slice(0, 3)) { const r = refineAxis(c), a = test(c.ax, true), b = r && test(r, true), o = b && b.score > a.score - 1 ? b : a; if (!best || o.score > best.score) best = o; }
+  list.sort((a, b) => b.score - a.score); const top = [];
+  for (const c of list.slice(0, 3)) { const r = refineAxis(c), a = test(c.ax, true), b = r && test(r, true), o = b && b.score > a.score - 1 ? b : a; if (o) top.push(o); }
+  if (!top.length) return null;
+  top.sort((a, b) => b.score - a.score);
+  const best = top[0], sum = top.reduce((a, o) => a + Math.exp(o.score - best.score), 0);
+  // když vyjde víc možných šipek, nese výsledek i ty ostatní s jejich pravděpodobností
+  best.w = 1 / sum; best.rivals = top.slice(1).map(({ rivals, ...o }) => ({ ...o, w: Math.exp(o.score - best.score) / sum }));
   return best;
 }
 export { likely };

@@ -24,12 +24,17 @@ export function roiFor(H, rad, mm, W, Hh, { pxmm = 1.8, max = 1040 } = {}) {
   return out;
 }
 
-/** Jistota zásahu: chyba po ose šipky je větší než napříč. */
+/** Jistota zásahu: chyba po ose šipky je větší než napříč. Započítá i další možné osy. */
 export function alternatives(view, o) {
-  const s = o.s, J = jacobian(view.inv, o.tip[0], o.tip[1]), [dx, dy] = o.axis;
-  const ux = J[0] * dx + J[1] * dy, uy = J[2] * dx + J[3] * dy, ul = Math.hypot(ux, uy), nl = Math.hypot(-J[0] * dy + J[1] * dx, -J[2] * dy + J[3] * dx);
-  const along = Math.max(1.3, Math.min(12, (o.sd ?? 3) * 1.1)) * s, across = 0.8 * s;
-  return likely(o.board[0], o.board[1], view.rad, along * ul, across * nl, Math.atan2(uy, ux)).slice(0, 4);
+  const one = (o) => {
+    const s = o.s, J = jacobian(view.inv, o.tip[0], o.tip[1]), [dx, dy] = o.axis;
+    const ux = J[0] * dx + J[1] * dy, uy = J[2] * dx + J[3] * dy, ul = Math.hypot(ux, uy), nl = Math.hypot(-J[0] * dy + J[1] * dx, -J[2] * dy + J[3] * dx);
+    const along = Math.max(1.3, Math.min(12, (o.sd ?? 3) * 1.1)) * s, across = 0.8 * s;
+    return likely(o.board[0], o.board[1], view.rad, along * ul, across * nl, Math.atan2(uy, ux));
+  };
+  const sum = new Map();
+  for (const h of [o, ...(o.rivals || [])]) for (const a of one(h)) { const k = `${a.d.n},${a.d.m}`, e = sum.get(k); if (e) e.p += a.p * (h.w ?? 1); else sum.set(k, { d: a.d, p: a.p * (h.w ?? 1) }); }
+  return [...sum.values()].sort((a, b) => b.p - a.p).slice(0, 4);
 }
 
 export class Tracker {
