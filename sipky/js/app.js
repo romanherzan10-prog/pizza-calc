@@ -6,7 +6,7 @@ import { addDart, avg3, editDart, first9, mpr, newMatch, next, outPct, replay, u
 import { GAMES, GAME_ORDER } from './games.js';
 import { apply, fromPoints } from './homography.js';
 import { rotateH } from './calibrate.js';
-import { openRoom } from './online.js';
+import { complete, openRoom } from './online.js';
 import { cleanCode, newCode, showCode, validCode } from './relay.js';
 import { Room } from './room.js';
 import { fullView } from './tracker.js';
@@ -159,7 +159,7 @@ function netChange() {
   if (kept && was.length === log.length) return;
   if (screen !== 'match' && screen !== 'result') { S = replay(M); S.game = M.cfg.game; db.live = S.over ? null : M; save(); if (screen === 'home') render(); return; }
   update(false);
-  if (kept) for (let k = was.length + 1; k <= log.length; k++) { const T = replay({ ...M, log: log.slice(0, k) }); T.game = M.cfg.game; caller.say(script(T, T.says, db.voice, canName())); }
+  if (kept) for (let k = was.length + 1; k <= log.length; k++) { const T = replay({ ...M, log: log.slice(0, k) }); T.game = M.cfg.game; T.me = S.me; caller.say(script(T, T.says, db.voice, canName())); }
   else { caller.say([log.length < was.length ? 'undo' : 'fixed'], { cut: true }); toast(log.length < was.length ? 'Soupeř vrátil šipku' : 'Soupeř opravil šipku'); }
   if (screen === 'result' && !S.over) return go('match');
   if (!sheet) render();
@@ -271,25 +271,33 @@ function onCam(e) {
   if (e.type === 'nosee') { toast('Nevidím terč. Zkontroluj telefon.', 6000); if (Date.now() - (cam.told || 0) > 25000) { cam.told = Date.now(); caller.say(['lost']); } camChip(); return; }
   if (e.type === 'recovered') { toast('Telefon se pohnul, terč jsem našel znovu.'); return; }
   if (e.type === 'dart') {
+    if (!S.over && !S.legWin && remote(S.cur)) { if (Date.now() - early > 8000) { early = Date.now(); toast('Ještě hází soupeř, tahle šipka se nepočítá.', 5000); caller.say(['wait'], { cut: true }); } return; }
     if (S.waiting || away(S.cur)) return;
-    throwDart(e.hit, { x: +e.board[0].toFixed(4), y: +e.board[1].toFixed(4), auto: 1, p: +e.p.toFixed(2), alt: e.p < 0.86 ? e.alt.slice(1, 3).filter((a, k) => (!k || a.p > 0.08) && !(M.cfg.o.bull === 'fat' && a.d.n === 25 && e.hit.n === 25)).map((a) => label(a.d)) : [] });
+    pulled = false; throwDart(e.hit, { x: +e.board[0].toFixed(4), y: +e.board[1].toFixed(4), auto: 1, p: +e.p.toFixed(2), alt: e.p < 0.86 ? e.alt.slice(1, 3).filter((a, k) => (!k || a.p > 0.08) && !(M.cfg.o.bull === 'fat' && a.d.n === 25 && e.hit.n === 25)).map((a) => label(a.d)) : [] });
     try { snaps.set(M.log.length - 1, closeup(e)); if (snaps.size > 12) snaps.delete(snaps.keys().next().value); } catch { /* jen náhled */ }
   }
   if (e.type === 'empty' && S.over && unsure()) { pulled = true; return; }
   if (e.type === 'empty' && !away(S.cur) && (S.turn.darts.length || S.legWin)) nextPlayer();
 }
 /** Nejstarší nejistá šipka z tohoto a předchozího kola, na kterou se má aplikace zeptat. */
-let pulled = false;
+let pulled = false, early = 0;
 function unsure() {
   for (const T of [S.turns.filter((t) => t !== S.turn).at(-1), S.turn]) if (T && !remote(T.player)) { const k = T.darts.findIndex((e) => e.alt?.length); if (k >= 0) return { e: T.darts[k], k, T }; }
   return null;
 }
 const say2 = (l) => (l === '0' ? 'Mimo' : l === 'BULL' ? 'Bull' : l), worth = (l) => { const d = parseLabel(l); return d.m > 1 && d.n !== 25 ? value(d) : ''; };
 function ask() {
-  const q = unsure(); if (!q) return ''; const { e, k, T } = q, now = label(e.d);
+  const q = unsure(); if (!q) return M.online && pulled && !S.waiting && !remote(S.cur) ? missing() : ''; const { e, k, T } = q, now = label(e.d);
   return `<section class="ask" aria-label="Nejistá šipka"><p>${T !== S.turn && S.players.length > 1 ? `${esc(S.players[T.player].name)}, ` : ''}${k + 1}. šipka: co padlo?</p><button class="link" data-a="edit" data-v="${e.log}" data-k="${k}">Něco jiného</button>
     ${[now, e.alt[0]].map((l) => `<button class="pick2" data-a="pick" data-v="${l}" data-i="${e.log}"><b>${say2(l)}</b>${worth(l) ? `<i>${worth(l)}</i>` : ''}</button>`).join('')}</section>`;
 }
+/** Online: šipky jsou venku, ale zapsané nejsou všechny tři. Kolo se předá až s celým skóre. */
+function missing() {
+  const n = 3 - S.turn.darts.length;
+  return `<section class="ask" aria-label="Chybějící šipky"><p>${n === 1 ? 'Kam padla třetí šipka?' : n === 2 ? 'Kam padly další dvě šipky?' : 'Zatím není zapsaná žádná šipka.'}</p><button class="link" data-a="still">Ještě házím</button>
+    <button class="pick2 word" data-a="missed"><b>${n === 1 ? 'Mimo' : n === 2 ? 'Obě mimo' : 'Vše mimo'}</b></button><button class="pick2 word" data-a="fill"><b>Zadat</b></button></section>`;
+}
+const theirState = () => (S.waiting ? (complete(S) ? 'Soupeř vyndavá šipky' : 'Soupeř potvrzuje skóre') : 'Počkej, hází soupeř');
 /** Klepnutí na jedno ze dvou čísel: první potvrdí, co už je zapsané, druhé šipku opraví. */
 function pick(l, i) {
   const d = parseLabel(l), was = M.log[i]; if (!was || was.t !== 'd') return; const same = was.d.n === d.n && was.d.m === d.m;
@@ -302,7 +310,7 @@ const change = (i, d) => (M.online ? play({ t: 'e', r: M.log[i].i, d: { n: d.n, 
 const camOn = () => cam.live && cam.state !== 'off';
 function camText() {
   if (!M?.cam) return ''; if (!cam.live) return 'Kamera je vypnutá';
-  if (cam.state === 'moved') return 'Telefon se pohnul'; if (!S.over && remote(S.cur)) return S.waiting ? 'Soupeř vyndavá šipky' : 'Hází soupeř, kamera počká'; if (S.waiting && !S.over) return 'Vyndej šipky'; if (cam.state === 'hand') return 'Někdo je před terčem'; return 'Kamera sleduje terč';
+  if (cam.state === 'moved') return 'Telefon se pohnul'; if (!S.over && !S.legWin && remote(S.cur)) return 'Kamera začne počítat, až budeš na řadě'; if (S.waiting && !S.over) return M.online && !complete(S) ? 'Nejdřív potvrď skóre' : 'Vyndej šipky'; if (cam.state === 'hand') return 'Někdo je před terčem'; return 'Kamera sleduje terč';
 }
 function camChip() { const c = $('.camchip'); if (c) { c.lastElementChild.textContent = camText(); c.classList.toggle('off', !cam.live || cam.state === 'moved'); } }
 
@@ -321,7 +329,7 @@ function enter(fresh) {
 const canName = () => !!caller.voice();
 function speak(says, pre = [], cut = false) { caller.say([...pre, ...script(S, says, db.voice, canName())], { cut }); }
 function update(talk = true) {
-  S = replay(M); S.game = M.cfg.game; db.live = S.over ? null : M; save();
+  S = replay(M); S.game = M.cfg.game; db.live = S.over ? null : M; save(); if (M.online) S.me = S.players.findIndex((p) => p.side === db.net?.role);
   if (talk) speak(S.says); clearTimeout(bot); clearTimeout(auto);
   if (S.over) { record(M, S); if (!unsure()) auto = setTimeout(() => { if (S?.over && screen === 'match') go('result'); }, 1900); return; }
   if (db.history.at(-1)?.at === M.at) unrecord(M);
@@ -332,8 +340,13 @@ function botStep() {
   if (screen !== 'match' || S.over) { bot = setTimeout(botStep, 800); return; } if (S.waiting) return nextPlayer();
   const t = throwAt(S.target || dart(20, 3), S.players[S.cur].bot); addDart(M, t.d, { x: +t.x.toFixed(4), y: +t.y.toFixed(4) }); update(); render();
 }
-function throwDart(d, extra = {}) { if (S.waiting || S.over) return; if (M.online) { if (!play({ t: 'd', d: { n: d.n, m: d.m }, x: extra })) return; } else addDart(M, d, extra); mult = 1; update(); render(); navigator.vibrate?.(18); }
-function nextPlayer() { if (!S) return; if (S.over) { clearTimeout(auto); return go('result'); } if (M.online) { if (!play({ t: 'n' })) return; } else next(M); update(); render(); }
+function throwDart(d, extra = {}) { if (S.waiting || S.over) return; if (M.online) { if (!play({ t: 'd', d: { n: d.n, m: d.m }, x: extra })) return; } else addDart(M, d, extra); mult = 1; update(); if (M.online && pulled && S.waiting && camOn()) { clearTimeout(auto); auto = setTimeout(nextPlayer, 1300); } render(); navigator.vibrate?.(18); }
+function nextPlayer() { if (!S) return; if (S.over) { clearTimeout(auto); return go('result'); } if (M.online) {
+    if (!remote(S.cur) && !complete(S)) { if (!pulled) caller.say(['confirm']); pulled = true; clearTimeout(auto); return render(); } // skóre ještě není celé, soupeř počká
+    if (!play({ t: 'n' })) return;
+  } else next(M);
+  pulled = false; update(); render();
+}
 
 const marks = (n) => `<svg class="mk" viewBox="0 0 24 24" aria-label="${n} ze 3">${n > 0 ? '<path d="M6 18L18 6"/>' : ''}${n > 1 ? '<path d="M6 6l12 12"/>' : ''}${n > 2 ? '<circle cx="12" cy="12" r="10"/>' : ''}</svg>`;
 function cricket() {
@@ -351,22 +364,23 @@ function match() {
   }).join('');
   const g = M.cfg.game, sum = T.bust ? 0 : ['x01', 'countup', 'free', 'gotcha', 'finish'].includes(g) ? T.darts.reduce((s, e) => s + value(e.d), 0) : ['killer', 'clock'].includes(g) ? null : T.pts, others = S.players.map((q, k) => [q, k]).filter(([, k]) => k !== i);
   const line = S.over ? 'Konec zápasu' : S.legWin ? (remote(i) ? `Leg má ${p.name}` : 'Leg je tvůj') : T.bust ? 'Přehoz' : S.route ? S.route.map(label).join('  ') : g === 'killer' ? `${V.sub}${S.L.p[i].killer || !S.target ? '' : `  Tref ${label(S.target)}`}` : V.sub;
+  const mine = M.online && !remote(i), title = !M.online || S.over || S.legWin ? p.name : mine ? 'Házíš ty' : `Hází ${p.name}`, lastSum = (k) => { const t = M.online && S.turns.findLast((x) => x.player === k); return t ? `poslední kolo ${t.sum}` : ''; };
   const head = S.route && !S.legWin ? '<span class="hint">Zavřeš</span>' : '';
   return `<div class="flood" ${fill(p)}>
     <header class="top"><button class="ib" data-a="menu" aria-label="Nabídka">${icon('more')}</button><span class="ttl">${esc(titleOf())}</span><span class="rnd">${plural(S.round, 'kolo', 'kolo', 'kolo').replace(/^(\d+) kolo$/, '$1. kolo')}</span></header>
     <section class="now ${isC ? 'withtable' : ''}">
-      <div class="who"><h1>${esc(p.name)}</h1><span>${[legsText(p), st.darts ? (isC ? `značky na kolo ${num(mpr(st), 2)}` : x01 || ['countup', 'free'].includes(M.cfg.game) ? `průměr ${num(avg3(st))}` : '') : ''].filter(Boolean).join(', ')}</span></div>
+      <div class="who"><h1>${esc(title)}</h1><span>${[legsText(p), st.darts ? (isC ? `značky na kolo ${num(mpr(st), 2)}` : x01 || ['countup', 'free'].includes(M.cfg.game) ? `průměr ${num(avg3(st))}` : '') : ''].filter(Boolean).join(', ')}</span></div>
       ${isC ? cricket() : `<div class="score" data-fit><span>${esc(V.main)}</span></div>`}
       <p class="line${T.bust ? ' bust' : ''}">${head}${esc(line)}</p>
       <div class="slots">${slots}<div class="sum" aria-label="Součet kola"><b>${sum ?? ''}</b></div></div>
     </section></div>
     <aside class="side">
-      ${others.length && !isC ? `<ul class="others n${others.length}">${others.map(([q, k]) => `<li ${fill(q)} class="${S.L.p[k].lives === 0 || S.L.p[k].out ? 'dead' : ''}"><span class="nm">${esc(q.name)}<small>${esc([legsText(q), S.view[k].sub].filter(Boolean).join(', '))}</small></span><b>${esc(S.view[k].main)}</b></li>`).join('')}</ul>` : ''}
+      ${others.length && !isC ? `<ul class="others n${others.length}">${others.map(([q, k]) => `<li ${fill(q)} class="${S.L.p[k].lives === 0 || S.L.p[k].out ? 'dead' : ''}"><span class="nm">${esc(q.name)}<small>${esc([lastSum(k), legsText(q), S.view[k].sub].filter(Boolean).join(', '))}</small></span><b>${esc(S.view[k].main)}</b></li>`).join('')}</ul>` : ''}
       ${ask()}
-      ${manual && !away(S.cur) && !S.waiting ? keypad() : ''}
+      ${manual && !away(S.cur) && !S.waiting && !(M.online && pulled) ? keypad() : ''}
       ${M.cam ? `<p class="camchip${cam.live ? '' : ' off'}">${icon('cam')}<span>${camText()}</span></p>` : ''}
       ${M.online ? '<p class="netchip" role="status" hidden></p>' : ''}
-      <nav class="acts"><button class="soft" data-a="undo" ${myLast() ? '' : 'disabled'}>${icon('undo')}Zpět</button>${manual ? '' : `<button class="soft" data-a="pad" ${S.waiting || away(S.cur) ? 'disabled' : ''}>Zadat</button>`}<button class="go" data-a="next" ${away(S.cur) && !S.legWin && !S.over ? 'disabled' : ''}>${S.over ? 'Výsledky' : remote(S.cur) && !S.legWin ? 'Hází soupeř' : S.legWin ? 'Další leg' : S.players.length > 1 ? 'Další hráč' : 'Další kolo'}</button></nav>
+      <nav class="acts"><button class="soft" data-a="undo" ${myLast() ? '' : 'disabled'}>${icon('undo')}Zpět</button>${manual || (!S.over && !S.legWin && remote(S.cur)) ? '' : `<button class="soft" data-a="pad" ${S.waiting || away(S.cur) ? 'disabled' : ''}>Zadat</button>`}<button class="go" data-a="next" ${!S.over && (remote(S.cur) ? !(S.legWin && complete(S)) : (isBot(S.cur) && !S.legWin) || (M.online && pulled && !complete(S))) ? 'disabled' : ''}>${S.over ? 'Výsledky' : remote(S.cur) && !(S.legWin && complete(S)) ? theirState() : S.legWin ? 'Další leg' : S.players.length > 1 ? 'Další hráč' : 'Další kolo'}</button></nav>
     </aside>`;
 }
 const keypad = () => `<div class="pad"><div class="keys">${Array.from({ length: 20 }, (_, k) => k + 1).map((n) => `<button data-a="key" data-v="${n}" aria-label="${mult === 3 ? 'triple ' : mult === 2 ? 'double ' : ''}${n}">${mult === 3 ? 'T' : mult === 2 ? 'D' : ''}${n}</button>`).join('')}<button data-a="key" data-v="25">${mult === 2 ? 'Bull' : '25'}</button></div>
@@ -469,6 +483,8 @@ const A = {
   quit: () => { clearTimeout(bot); clearTimeout(auto); caller.stop(); cam.stop(); awake(false); go('home'); }, finish: finishFree,
   undo: () => { pulled = false; if (M.online) { if (!play({ t: 'u', r: M.log.findLast((e) => e.t === 'd')?.i })) return; } else undo(M); caller.stop(); update(false); caller.say(['undo'], { cut: true }); render(); }, next: () => nextPlayer(),
   pad: () => { editing = null; mult = 1; if (M.cam) openSheet(padSheet()); }, edit: (v, b) => { editing = +v; mult = 1; openSheet(padSheet(+v, +b.dataset.k)); },
+  still: () => { pulled = false; render(); }, fill: () => { if (M.cam) A.pad(); else A.still(); },
+  missed: () => { while (!S.waiting && !S.over && play({ t: 'd', d: { n: 0, m: 0 } })) S = replay(M); update(); nextPlayer(); },
   pick: (v, b) => pick(v, +b.dataset.i), fix: (v, b) => { editing = +b.dataset.i; entered(parseLabel(v)); }, mult: (v) => { mult = mult === +v ? 1 : +v; render(); },
   key: (v) => { const n = +v; entered(n === 0 ? dart(0, 0) : n === 50 ? dart(25, 2) : n === 25 ? dart(25, mult === 2 ? 2 : 1) : dart(n, mult)); },
   again: () => { if (M.online) { caller.unlock(); if (play({ t: 'again' }) && !room.ses.alive) toast('Odveta začne, jakmile ji soupeřův telefon potvrdí'); return; } const c = M.cfg; M = newMatch({ ...c, players: c.players.length > 1 ? [...c.players.slice(1), c.players[0]] : c.players, seed: 1 + (Date.now() % 1e6) }); M.cam = cam.live && setup().cam; snaps = new Map(); enter(true); },

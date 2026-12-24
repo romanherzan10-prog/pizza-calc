@@ -169,6 +169,7 @@ input[type='range'] { width: 100%; height: 44px; accent-color: #FFC933; }
 .pick2 { min-height: 92px; border-radius: 12px; background: var(--text); color: var(--ink); display: flex; align-items: baseline; justify-content: center; gap: 10px; align-content: center; flex-wrap: wrap; line-height: 1; }
 .pick2 b { font-size: 60px; font-weight: 800; font-stretch: 60%; }
 .pick2 i { font-style: normal; font-size: 20px; font-weight: 600; }
+.pick2.word b { font-size: 34px; font-stretch: 75%; }
 .pick2:active { background: #FFC933; }
 .acts { display: flex; gap: 8px; }
 .acts .soft { flex: 0 1 auto; min-height: 56px; }

@@ -25,6 +25,8 @@ Dva hráči, každý doma u svého terče a se svým telefonem. Na úvodní obra
 odkaz (nebo nadiktovat osmimístný kód) a po jeho připojení zápas začne sám. Hody jednoho se hned ukážou a ohlásí
 u druhého. Když spojení vypadne nebo se stránka znovu načte, zápas počká a hody se doplní.
 
+- Hází se střídavě. Druhý je na řadě, až když je zapsané celé skóre prvního: tři šipky (nebo přehoz či zavření)
+  a žádná nečeká na potvrzení. Do té doby se jeho šipky nepočítají, i kdyby je kamera viděla.
 - Telefony se domlouvají přes veřejné bezplatné MQTT servery (seznam `RELAYS` v `js/relay.js`), na všechny naráz.
   Stačí, když běží jeden, ale provoz těchto serverů nikdo nezaručuje.
 - Zprávy jsou šifrované klíčem odvozeným z kódu zápasu. Server vidí jen adresu telefonu, čas a velikost zpráv.

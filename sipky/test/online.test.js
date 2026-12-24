@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { applyOp, makeCfg, openRoom, Session } from '../js/online.js';
+import { complete, applyOp, makeCfg, openRoom, Session } from '../js/online.js';
 import { Parser, cleanCode, derive, newCode, packet, seal, unseal, validCode } from '../js/relay.js';
 import { replay } from '../js/engine.js';
 import { defaults } from '../js/games.js';
@@ -97,4 +97,15 @@ test('relay: kód, šifra a skládání paketů', async () => {
   const big = new Uint8Array(20000).fill(7), all = [packet(0x20, [0, 0]), packet(0x30, [0, 1, 65], big), packet(0xd0, [])], flat = Uint8Array.from(all.flatMap((p) => [...p])), got = [];
   const p = new Parser((t, body) => got.push([t, body.length])); for (let i = 0; i < flat.length; i += 777) p.push(flat.slice(i, i + 777));
   assert.deepEqual(got, [[2, 2], [3, 20000], [13, 0]]);
+});
+
+test('druhý hraje, až když je zapsané celé skóre prvního', () => {
+  const W = world(); W.g.join({ name: 'Petr', color: 3 }); W.run(300);
+  assert.equal(W.g.act(d(20)), false, 'host nehází před hostitelem');
+  W.h.act(d(20)); assert.equal(W.h.act({ t: 'n' }), false, 'jedna šipka nestačí');
+  W.h.act(d(20)); W.h.act({ ...d(5), x: { alt: ['1'] } }); W.run(200);
+  assert.equal(W.h.act({ t: 'n' }), false, 'nejistá šipka čeká na potvrzení'); assert.equal(W.g.act(d(20)), false);
+  const S = replay(W.h.view()); assert.equal(S.cur, 0); assert.equal(complete(S), false);
+  W.h.act({ t: 'e', r: W.h.view().log.at(-1).i, d: { n: 5, m: 1 } }); assert.ok(W.h.act({ t: 'n' })); W.run(200);
+  same(W); assert.equal(replay(W.g.view()).cur, 1); assert.equal(replay(W.g.view()).L.p[0].left, 456); assert.ok(W.g.act(d(20)));
 });

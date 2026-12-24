@@ -87,6 +87,7 @@ export function script(S, says, o, canName) {
     else if (e.k === 'note') { if (e.note.halved) out.push('halved'); }
     else if (e.k === 'turn') {
       if (many && isBot(e.p)) out.push('bot');
+      else if (S.me === e.p) out.push('yours', ...left(e.p)); // online: hráč u tohohle telefonu
       else { const l = left(e.p); if (many) out.push(...(l.length || !(o.names && canName) ? [] : ['onthrow']), ...name(e.p)); out.push(...l); }
     } else if (e.k === 'leg') out.push('leg');
     else if (e.k === 'match') out.push('match', ...(e.w?.length === 1 && many ? (isBot(e.w[0]) ? [] : ['winner', ...name(e.w[0])]) : ['win']));

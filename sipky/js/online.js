@@ -31,6 +31,9 @@ function cleanMatch(m) {
 }
 const cleanOp = (o) => ({ t: String(o.t), i: id(o.i), a: id(o.a), r: id(o.r), q: int(o.q, 0, 1e9), at: o.at, ...(o.d ? { d: cleanDart(o.d) } : {}), x: cleanXY(o.x) });
 
+/** Je skóre kola hotové? Tři šipky (nebo přehoz či zavření) a žádná nečeká na potvrzení. Dřív soupeř nesmí házet. */
+export const complete = (S) => S.waiting && !S.turn.darts.some((e) => e.alt?.length);
+
 /** Provede tah v záznamu, když je pro danou stranu platný. */
 export function applyOp(m, op, side) {
   const { log } = m;
@@ -39,7 +42,7 @@ export function applyOp(m, op, side) {
   if (log.some((e) => e.i === op.i)) return false;
   const S = replay(m), mine = m.cfg.players[S.cur].side === side; if (S.over) return false;
   if (op.t === 'd') { if (!mine || S.waiting) return false; addDart(m, op.d, { ...op.x, i: op.i, s: side }); return true; }
-  if (op.t === 'n') { if (!(mine || S.legWin) || (log.at(-1)?.i || '') !== op.a) return false; log.push({ t: 'n', i: op.i, s: side }); return true; }
+  if (op.t === 'n') { if (!complete(S)) return false; if (!(mine || S.legWin) || (log.at(-1)?.i || '') !== op.a) return false; log.push({ t: 'n', i: op.i, s: side }); return true; }
   return false;
 }
 const copy = (m) => ({ cfg: m.cfg, at: m.at, log: [...m.log] });
