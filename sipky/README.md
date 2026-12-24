@@ -1,7 +1,7 @@
 # Šipkomat
 
 Telefon na stojánku sleduje terč na soft šipky, pozná každý hod, počítá hru a hlásí ho česky nahlas.
-Webová aplikace bez serveru a bez účtu: obraz z kamery neopouští telefon, hráči a statistiky zůstávají v něm.
+Webová aplikace bez vlastního serveru a bez účtu: obraz z kamery neopouští telefon, hráči a statistiky zůstávají v něm.
 
 ## Jak se to používá
 
@@ -17,6 +17,17 @@ Když si kamera není jistá, políčko se označí a oprava je na jedno klepnut
 X01 (301 až 1001 po stovkách, volné, double nebo master otevření i zavření), Cricket, Count Up, Hodiny,
 Shanghai, Killer, Půlení a Bermudy, Vyhazovačka, Baseball, Bob’s 27, Zavírání a Volný trénink.
 X01, Cricket a Hodiny jdou hrát na legy a sety. Hraje se ve víc lidech i proti počítači s nastavitelnou úrovní.
+
+## Online zápas
+
+Dva hráči, každý doma u svého terče a se svým telefonem. Na úvodní obrazovce zvolit Online, poslat kamarádovi
+odkaz (nebo nadiktovat osmimístný kód) a po jeho připojení zápas začne sám. Hody jednoho se hned ukážou a ohlásí
+u druhého. Když spojení vypadne nebo se stránka znovu načte, zápas počká a hody se doplní.
+
+- Telefony se domlouvají přes veřejné bezplatné MQTT servery (seznam `RELAYS` v `js/relay.js`), na všechny naráz.
+  Stačí, když běží jeden, ale provoz těchto serverů nikdo nezaručuje.
+- Zprávy jsou šifrované klíčem odvozeným z kódu zápasu. Server vidí jen adresu telefonu, čas a velikost zpráv.
+- Platný záznam hry drží telefon, který zápas založil. Druhý své tahy ukáže hned a čeká na potvrzení.
 
 ## Spuštění
 
@@ -39,6 +50,8 @@ Po změně souborů zvednout číslo `V` v `sw.js`, jinak zůstane v telefonech 
 | `js/camera.js`, `js/worker.js` | kamera, čekání na klidný obraz, výpočty mimo hlavní vlákno |
 | `js/engine.js`, `js/games.js`, `js/checkout.js`, `js/bot.js` | pravidla her, zavírání, soupeř |
 | `js/voice.js`, `audio/` | hlasatel: nahrané české klipy, jména čte hlas telefonu |
+| `js/relay.js` | spojení dvou telefonů: kód, šifra a malý MQTT klient |
+| `js/online.js`, `js/room.js` | pravidla online zápasu, doplnění ztracených zpráv, návrat po výpadku |
 | `js/app.js`, `js/ui.js`, `js/store.js` | obrazovky a ukládání v telefonu |
 | `tools/render_sim.py` | simulátor terče v Blenderu pro učení a měření |
 

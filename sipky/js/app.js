@@ -6,6 +6,9 @@ import { addDart, avg3, editDart, first9, mpr, newMatch, next, outPct, replay, u
 import { GAMES, GAME_ORDER } from './games.js';
 import { apply, fromPoints } from './homography.js';
 import { rotateH } from './calibrate.js';
+import { openRoom } from './online.js';
+import { cleanCode, newCode, showCode, validCode } from './relay.js';
+import { Room } from './room.js';
 import { fullView } from './tracker.js';
 import { COLORS, addPerson, db, optionsOf, person, record, save, totals, unrecord } from './store.js';
 import { boardSVG, esc, fit, icon, num, plural } from './ui.js';
@@ -13,7 +16,7 @@ import { Caller, script } from './voice.js';
 
 const root = document.getElementById('app'), $ = (q, r = document) => r.querySelector(q);
 const caller = new Caller(db.voice);
-let screen = 'home', sheet = null, M = null, S = null, bot = 0, auto = 0, mult = 1, snaps = new Map(), note = null, notice = 0;
+let screen = 'home', sheet = null, M = null, S = null, bot = 0, auto = 0, mult = 1, snaps = new Map(), note = null, notice = 0, room = null;
 
 /* ---------- obecné ---------- */
 const color = (i) => COLORS[i % COLORS.length][0];
@@ -41,13 +44,14 @@ const roster = () => setup().players.map((p) => (p.bot !== undefined ? { id: nul
 const gameTitle = (game, o) => (game === 'x01' ? String(o.start) : GAMES[game].name);
 
 function home() {
-  const s = setup(), G = GAMES[s.game], o = optionsOf(s.game), pl = roster(), need = G.min || 1;
+  const s = setup(), G = GAMES[s.game], o = optionsOf(s.game), pl = roster(), net = !!s.net, need = net ? 1 : G.min || 1;
   const main = s.game === 'x01' ? ['out'] : G.options.slice(0, 2).map((x) => x.id), rest = G.options.filter((x) => !main.includes(x.id) && x.id !== 'start');
   const opt = (x) => `<div class="opt"><span class="lab">${esc(x.name)}</span>${seg('opt:' + x.id, x.values, o[x.id])}</div>`;
-  const canStart = pl.length >= need;
+  const canStart = net ? s.game !== 'free' : pl.length >= need, wait = db.net && !db.net.m;
   return `<header class="top"><h1>Šipkomat</h1><button class="ib" data-a="stats" aria-label="Statistiky">${icon('stats')}</button><button class="ib" data-a="settings" aria-label="Nastavení">${icon('gear')}</button></header>
   <main class="scroll home">
-    ${db.live ? `<button class="resume" data-a="resume"><b>Pokračovat v rozehrané hře</b><span>${esc(gameTitle(db.live.cfg.game, db.live.cfg.o))}, ${esc(db.live.cfg.players.map((p) => p.name).join(' a '))}</span></button>` : ''}
+    ${wait ? `<button class="resume" data-a="lobby"><b>Online zápas čeká na kamaráda</b><span>Kód ${showCode(db.net.code)}</span></button>` : ''}
+    ${db.live ? `<button class="resume" data-a="resume"><b>${db.live.online ? 'Zpět do online zápasu' : 'Pokračovat v rozehrané hře'}</b><span>${esc(gameTitle(db.live.cfg.game, db.live.cfg.o))}, ${esc(db.live.cfg.players.map((p) => p.name).join(' a '))}</span></button>` : ''}
     <section><h2>Hra</h2>
       <div class="starts" role="group" aria-label="X01">${GAMES.x01.options[0].values.map(([v]) => `<button data-a="x01" data-v="${v}" aria-pressed="${s.game === 'x01' && o.start === v}">${v}</button>`).join('')}</div>
       <div class="games" role="group" aria-label="Další hry">${GAME_ORDER.filter((g) => g !== 'x01').map((g) => `<button data-a="game" data-v="${g}" aria-pressed="${s.game === g}"><b>${esc(GAMES[g].name)}</b><span>${esc(GAMES[g].tag)}</span></button>`).join('')}</div>
@@ -56,14 +60,14 @@ function home() {
       ${rest.length || G.legs ? `<button class="link" data-a="more" aria-expanded="${more}">${more ? 'Skrýt další pravidla' : 'Další pravidla (nepovinné)'}</button>` : ''}
       ${more ? rest.map(opt).join('') + (G.legs ? `<div class="opt"><span class="lab">Hraje se na vítězné legy</span>${seg('legs', [1, 2, 3, 4, 5].map((v) => [v, v]), s.legs)}</div>` : '') + (G.sets ? `<div class="opt"><span class="lab">Sety</span>${seg('sets', [1, 2, 3].map((v) => [v, v]), s.sets)}</div>` : '') : ''}
     </section>
-    <section><h2>Hráči</h2>
-      <ul class="players">${pl.map((p, i) => `<li ${fill(p)}><button class="pname" data-a="player" data-v="${i}"><b>${esc(p.name)}</b><span>${p.bot != null ? 'počítač' : i === 0 && pl.length > 1 ? 'začíná' : ''}</span></button>${pl.length > 1 ? `<button class="ib" data-a="drop" data-v="${i}" aria-label="Odebrat ${esc(p.name)}">${icon('close')}</button>` : ''}</li>`).join('')}</ul>
-      ${pl.length < 8 ? `<div class="row"><button class="soft" data-a="add">${icon('plus')}Přidat hráče</button><button class="soft" data-a="add-bot">${icon('plus')}Přidat počítač</button></div>` : ''}
+    <section><h2>Hráči</h2>${seg('net', [['0', 'U jednoho terče'], ['1', 'Online']], net ? '1' : '0', 'wide')}
+      ${net ? `${nickField()}<p class="about">Kamarádovi pošleš odkaz. Každý hází na svůj terč a skóre vidíte oba.</p><button class="link" data-a="join">Mám kód od kamaráda</button>` : `<ul class="players">${pl.map((p, i) => `<li ${fill(p)}><button class="pname" data-a="player" data-v="${i}"><b>${esc(p.name)}</b><span>${p.bot != null ? 'počítač' : i === 0 && pl.length > 1 ? 'začíná' : ''}</span></button>${pl.length > 1 ? `<button class="ib" data-a="drop" data-v="${i}" aria-label="Odebrat ${esc(p.name)}">${icon('close')}</button>` : ''}</li>`).join('')}</ul>
+      ${pl.length < 8 ? `<div class="row"><button class="soft" data-a="add">${icon('plus')}Přidat hráče</button><button class="soft" data-a="add-bot">${icon('plus')}Přidat počítač</button></div>` : ''}`}
     </section>
     <section><h2>Kdo počítá</h2>${seg('cam', [['1', 'Kamera telefonu'], ['0', 'Zadám ručně']], s.cam ? '1' : '0', 'wide')}
       <p class="about">${s.cam ? 'Telefon opřeš tak, aby viděl na terč. Každou šipku pozná a ohlásí sám.' : 'Zásahy naťukáš na klávesnici. Hlasatel je ohlásí stejně.'}</p></section>
   </main>
-  <footer class="bar"><button class="go" data-a="start" ${canStart ? '' : 'disabled'}>${canStart ? `Začít ${esc(gameTitle(s.game, o))}` : `${esc(G.name)} je pro ${need} a víc hráčů`}</button></footer>`;
+  <footer class="bar"><button class="go" data-a="${net ? 'invite' : 'start'}" ${canStart ? '' : 'disabled'}>${canStart ? `${net ? `Pozvat kamaráda na ${esc(inviteTitle({ game: s.game, o }))}` : `Začít ${esc(gameTitle(s.game, o))}`}` : net ? 'Volný trénink online nejde' : `${esc(G.name)} je pro ${need} a víc hráčů`}</button></footer>`;
 }
 
 function playerSheet(i) {
@@ -75,6 +79,99 @@ function playerSheet(i) {
     <p class="lab">Barva letek</p><div class="flights" role="group" aria-label="Barva letek">${COLORS.map(([c, n], k) => `<button data-a="flight" data-i="${i}" data-v="${k}" style="--f:${c}" aria-label="${n}" aria-pressed="${p.color === k}"></button>`).join('')}</div>
     <button class="go" data-a="name" data-i="${i}">Uložit hráče</button>`;
 }
+
+/* ---------- online zápas ---------- */
+let joinErr = '', slow = 0;
+const nick = () => setup().nick ?? (roster().find((p) => p.id && !p.plain)?.name || '');
+const nickField = () => `<label class="field nick">Tvoje jméno (nepovinné)<input id="nick" value="${esc(nick())}" placeholder="Jak ti má hlasatel říkat" maxlength="16" autocomplete="off" autocapitalize="words" enterkeyhint="done"></label>`;
+/** Hráč, za kterého se na tomhle telefonu hraje online; statistiky se mu počítají dál. */
+function myself() {
+  const n = nick().trim(); let p = n ? db.people.find((q) => !q.plain && q.name.toLowerCase() === n.toLowerCase()) || addPerson(n) : db.people.find((q) => q.plain);
+  if (!p) { p = addPerson('Hráč 1'); p.plain = true; } save(); return p;
+}
+const card = (p) => ({ name: p.name, color: p.color, ...(p.plain ? { plain: true } : {}) });
+const link = () => `${location.origin}${location.pathname}#zapas=${room.N.code}`;
+const inviteTitle = (o) => (o.game === 'x01' ? String(o.o.start) : GAMES[o.game].name.replace(/ka$/, 'ku'));
+const rules = (o) => [...GAMES[o.game].options.filter((x) => x.id !== 'start' && o.o[x.id] !== x.def || x.id === 'out').map((x) => `${x.name}: ${x.values.find(([v]) => v === o.o[x.id])?.[1] || ''}`), ...(o.legs > 1 ? [`na ${plural(o.legs, 'vítězný leg', 'vítězné legy', 'vítězných legů')}`] : []), ...(o.sets > 1 ? [`na ${plural(o.sets, 'set', 'sety', 'setů')}`] : [])].join(', ');
+const peerName = () => M?.online && room ? M.cfg.players.find((p) => p.side !== room.role).name : room?.N.peer && !room.N.peer.plain ? room.N.peer.name : 'Kamarád';
+const remote = (i) => !!M?.online && S.players[i].side !== db.net?.role;
+const away = (i) => isBot(i) || remote(i);
+const myLast = () => (M.online ? M.log.findLast((e) => e.t === 'd')?.s === db.net?.role : !!M.log.length);
+
+function openNet(N, keep) { closeNet(); if (keep) db.net = N; room = new Room(N, onNet, () => { if (db.net === N) save(true); }); slow = setTimeout(() => { if (room?.N === N && (screen === 'online' || screen === 'join')) render(); }, 12000); return room; }
+function closeNet(bye = false) { clearTimeout(slow); room?.close(bye); room = null; }
+/** Konec online zápasu na tomhle telefonu. */
+function leaveNet() { if (!db.net && !room) return; closeNet(true); db.net = null; if (db.live?.online) db.live = null; save(true); }
+/** Hledání cizího zápasu skončilo: vrátí se spojení, které tu bylo předtím. */
+function backNet() { joinErr = ''; dropHash(); if (room?.N !== db.net) { closeNet(); if (db.net) openNet(db.net, true); } }
+/** Vezme platný stav zápasu ze spojení do hry. */
+function pull() {
+  const v = room?.ses.view(); if (!v) return false; const N = room.N;
+  M = { ...v, cfg: { ...v.cfg, players: v.cfg.players.map((p) => ({ ...p, id: p.side === N.role ? N.mine : null })) }, online: true, cam: M?.online && M.at === v.at ? M.cam : false }; return true;
+}
+function play(op) { if (!room?.act(op)) return false; if (op.t !== 'again') pull(); return true; }
+function invite() {
+  caller.unlock(); const s = setup(), G = GAMES[s.game], p = myself(); leaveNet();
+  const N = openRoom('h', newCode(), card(p), { game: s.game, o: optionsOf(s.game), legs: G.legs ? s.legs : 1, sets: G.sets ? s.sets : 1 }); N.mine = p.id;
+  openNet(N, true); save(true); awake(true); go('online');
+}
+function online() {
+  const N = room.N, late = Date.now() - room.since > 11000;
+  return `<header class="top"><button class="ib" data-a="back" aria-label="Zpět">${icon('back')}</button><h1>Pozvánka na ${esc(inviteTitle(N.offer))}</h1></header>
+  <main class="scroll pad invite"><p class="big">Pošli kamarádovi odkaz. Zápas začne sám, jakmile se připojí.</p>
+    <p class="code" role="img" aria-label="Kód zápasu ${[...N.code].join(' ')}"><span>${N.code.slice(0, 4)}</span><span>${N.code.slice(4)}</span></p>
+    <p class="about">Místo odkazu mu můžeš nadiktovat kód. V Šipkomatu zvolí Online a Mám kód od kamaráda.</p>
+    <p class="wait${!room.link && late ? ' off' : ''}" role="status">${room.link ? 'Čekám na kamaráda. Nech Šipkomat otevřený.' : late ? 'Nejde se připojit. Zkontroluj internet, zkouším to dál.' : 'Připojuji se'}</p>
+    <button class="link" data-a="cancel-net">Zrušit pozvánku</button></main>
+  <footer class="bar">${navigator.share ? `<button class="soft" data-a="copy">Zkopírovat</button><button class="go" data-a="share">Poslat odkaz</button>` : `<button class="go" data-a="copy">Zkopírovat odkaz</button>`}</footer>`;
+}
+function join() {
+  const N = room?.N, top = `<header class="top"><button class="ib" data-a="join-back" aria-label="Zpět">${icon('back')}</button><h1>Online zápas</h1></header>`;
+  if (!N) return `${top}<main class="scroll pad"><p class="big">Opiš kód, který vidí kamarád na svém telefonu.</p><label class="field">Kód zápasu<input id="code" class="codein" maxlength="12" autocomplete="off" autocapitalize="characters" spellcheck="false" enterkeyhint="go" aria-describedby="cerr"></label><p class="err" id="cerr" role="alert">${esc(joinErr)}</p></main><footer class="bar"><button class="go" data-a="find">Najít zápas</button></footer>`;
+  const o = N.offer, late = Date.now() - room.since > 11000;
+  if (joinErr || !o) return `${top}<main class="scroll pad"><p class="big" role="status">${esc(joinErr || (!room.link ? (late ? 'Nejde se připojit. Zkontroluj internet, zkouším to dál.' : 'Připojuji se') : `Hledám zápas ${showCode(N.code)}.${late ? ' Zatím se nikdo neozval. Kamarád musí mít Šipkomat otevřený.' : ''}`))}</p><button class="link" data-a="other-code">Zadat jiný kód</button></main>`;
+  if (N.joined) return `${top}<main class="scroll pad"><p class="big" role="status">Připojuji tě do zápasu. ${late && !room.ses.alive ? 'Kamarád teď není ve spojení, čekám na něj.' : ''}</p></main>`;
+  return `${top}<main class="scroll pad"><p class="invited"><span>${esc(peerName())} tě zve na</span><b>${esc(inviteTitle(o))}</b><span>${esc(rules(o))}</span></p>${nickField()}
+    <div class="opt"><span class="lab">Kdo počítá tvoje šipky</span>${seg('cam', [['1', 'Kamera telefonu'], ['0', 'Zadám ručně']], setup().cam ? '1' : '0', 'wide')}</div></main>
+    <footer class="bar"><button class="go" data-a="join-go">Přidat se a hrát</button></footer>`;
+}
+function lookFor(code) {
+  if (db.net?.code === code) return db.net.m ? resume() : go(db.net.role === 'h' ? 'online' : 'join');
+  joinErr = ''; openNet(openRoom('g', code, null), false); go('join');
+}
+function onNet(k) {
+  if (k === 'start') return netStart();
+  if (k === 'change') return netChange();
+  if (k === 'bye') return netBye();
+  if (k === 'busy') { if (room.N.m) { closeNet(); db.net = null; db.live = null; save(true); toast('V zápase už hraje někdo jiný.', 5000); if (screen === 'match') go('home'); return; } joinErr = 'V tomhle zápase už hraje někdo jiný. Řekni kamarádovi o novou pozvánku.'; closeNet(); room = null; if (db.net?.joined && !db.net.m) { db.net = null; save(true); } }
+  if (screen === 'online' || (screen === 'join' && !document.activeElement?.matches?.('input'))) render(); else netChip();
+}
+function netStart() {
+  const run = () => { pull(); M.cam = cam.live && !!setup().cam; snaps = new Map(); enter(true); };
+  sheet = null; navigator.vibrate?.(120); clearTimeout(auto);
+  if (M?.online && (screen === 'match' || screen === 'result')) return run(); // odveta: kamera jede dál
+  if (cam.live && cam.cal && setup().cam) { cam.rebase().then(run); return; }
+  pull(); S = replay(M); S.game = M.cfg.game; db.live = M; save(true); toast(`${peerName()} je ve spojení, jde se hrát`, 3500);
+  if (setup().cam) camOpen(run); else run();
+}
+function netChange() {
+  const was = M?.online ? M.log : []; if (!pull()) return; const log = M.log, key = (e) => (e ? `${e.i} ${e.d?.n} ${e.d?.m}` : ''), kept = was.every((e, i) => key(e) === key(log[i]));
+  if (kept && was.length === log.length) return;
+  if (screen !== 'match' && screen !== 'result') { S = replay(M); S.game = M.cfg.game; db.live = S.over ? null : M; save(); if (screen === 'home') render(); return; }
+  update(false);
+  if (kept) for (let k = was.length + 1; k <= log.length; k++) { const T = replay({ ...M, log: log.slice(0, k) }); T.game = M.cfg.game; caller.say(script(T, T.says, db.voice, canName())); }
+  else { caller.say([log.length < was.length ? 'undo' : 'fixed'], { cut: true }); toast(log.length < was.length ? 'Soupeř vrátil šipku' : 'Soupeř opravil šipku'); }
+  if (screen === 'result' && !S.over) return go('match');
+  if (!sheet) render();
+}
+function netBye() {
+  const over = S?.over; closeNet(); db.net = null; db.live = null; save(true); clearTimeout(auto);
+  if (screen === 'match' && over) return go('result');
+  if (screen === 'result') return render();
+  if (screen === 'match' || screen === 'camera') { cam.stop(); caller.stop(); go('home'); } else render();
+  toast('Soupeř zápas ukončil', 5000);
+}
+function netChip() { const c = $('.netchip'); if (!c || !room) return; const t = room.trouble(peerName()); if (c.textContent === t) return; c.textContent = t; c.hidden = !t; fit(root); }
 
 /* ---------- kamera ---------- */
 let cal = null, calKey = 0, hand = null, nextAfterCam = null, camErr = null, misses = 0, still = 0, zoom = null;
@@ -174,28 +271,28 @@ function onCam(e) {
   if (e.type === 'nosee') { toast('Nevidím terč. Zkontroluj telefon.', 6000); if (Date.now() - (cam.told || 0) > 25000) { cam.told = Date.now(); caller.say(['lost']); } camChip(); return; }
   if (e.type === 'recovered') { toast('Telefon se pohnul, terč jsem našel znovu.'); return; }
   if (e.type === 'dart') {
-    if (S.waiting || isBot(S.cur)) return;
+    if (S.waiting || away(S.cur)) return;
     throwDart(e.hit, { x: +e.board[0].toFixed(4), y: +e.board[1].toFixed(4), auto: 1, p: +e.p.toFixed(2), alt: e.p < 0.86 ? e.alt.slice(1, 3).filter((a) => a.p > 0.08).map((a) => label(a.d)) : [] });
     try { snaps.set(M.log.length - 1, closeup(e)); if (snaps.size > 12) snaps.delete(snaps.keys().next().value); } catch { /* jen náhled */ }
   }
-  if (e.type === 'empty' && !isBot(S.cur) && (S.turn.darts.length || S.legWin)) nextPlayer();
+  if (e.type === 'empty' && !away(S.cur) && (S.turn.darts.length || S.legWin)) nextPlayer();
 }
 const camOn = () => cam.live && cam.state !== 'off';
 function camText() {
   if (!M?.cam) return ''; if (!cam.live) return 'Kamera je vypnutá';
-  if (cam.state === 'moved') return 'Telefon se pohnul'; if (S.waiting && !S.over) return 'Vyndej šipky'; if (cam.state === 'hand') return 'Někdo je před terčem'; return 'Kamera sleduje terč';
+  if (cam.state === 'moved') return 'Telefon se pohnul'; if (!S.over && remote(S.cur)) return S.waiting ? 'Soupeř vyndavá šipky' : 'Hází soupeř, kamera počká'; if (S.waiting && !S.over) return 'Vyndej šipky'; if (cam.state === 'hand') return 'Někdo je před terčem'; return 'Kamera sleduje terč';
 }
 function camChip() { const c = $('.camchip'); if (c) { c.lastElementChild.textContent = camText(); c.classList.toggle('off', !cam.live || cam.state === 'moved'); } }
 
 /* ---------- hra ---------- */
 const isBot = (i) => S.players[i].bot != null;
 function start() {
-  caller.unlock(); const s = setup(), G = GAMES[s.game];
+  caller.unlock(); leaveNet(); const s = setup(), G = GAMES[s.game];
   const cfg = { game: s.game, o: optionsOf(s.game), players: roster().map((p) => ({ id: p.id, name: p.name, color: p.color, plain: p.plain, ...(p.bot != null ? { bot: p.bot } : {}) })), legs: G.legs ? s.legs : 1, sets: G.sets ? s.sets : 1, seed: 1 + (Date.now() % 1e6) };
   const run = () => { M = newMatch(cfg); M.cam = cam.live && !!setup().cam; snaps = new Map(); enter(true); };
   if (s.cam && !(cam.live && cam.cal)) camOpen(run); else if (s.cam) { cam.rebase().then(run); } else run();
 }
-function resume() { caller.unlock(); M = db.live; const run = () => { M.cam = cam.live; enter(false); }; if (M.cam && !cam.live) camOpen(run); else run(); }
+function resume() { caller.unlock(); M = db.live; if (M.online && room?.N !== db.net) openNet(db.net, true); if (M.online && !pull()) { db.live = null; save(); return render(); } const run = () => { M.cam = cam.live; enter(false); }; if (M.cam && !cam.live) camOpen(run); else run(); }
 function enter(fresh) {
   awake(true); update(false); if (fresh) speak([{ k: 'turn', p: S.cur }], ['start']); go('match');
 }
@@ -205,15 +302,16 @@ function update(talk = true) {
   S = replay(M); S.game = M.cfg.game; db.live = S.over ? null : M; save();
   if (talk) speak(S.says); clearTimeout(bot); clearTimeout(auto);
   if (S.over) { record(M, S); auto = setTimeout(() => { if (S?.over && screen === 'match') go('result'); }, 1900); return; }
+  if (M.online && db.history.at(-1)?.at === M.at) unrecord(M);
   if (isBot(S.cur) && !S.legWin) bot = setTimeout(botStep, S.waiting ? 1500 : S.turn.darts.length ? 1150 : 1700);
-  else if (S.waiting && !camOn()) auto = setTimeout(nextPlayer, S.legWin ? 6000 : 2400);
+  else if (S.waiting && !camOn() && !remote(S.cur)) auto = setTimeout(nextPlayer, S.legWin ? 6000 : 2400);
 }
 function botStep() {
   if (screen !== 'match' || S.over) { bot = setTimeout(botStep, 800); return; } if (S.waiting) return nextPlayer();
   const t = throwAt(S.target || dart(20, 3), S.players[S.cur].bot); addDart(M, t.d, { x: +t.x.toFixed(4), y: +t.y.toFixed(4) }); update(); render();
 }
-function throwDart(d, extra = {}) { if (S.waiting || S.over) return; addDart(M, d, extra); mult = 1; update(); render(); navigator.vibrate?.(18); }
-function nextPlayer() { if (!S) return; if (S.over) { clearTimeout(auto); return go('result'); } next(M); update(); render(); }
+function throwDart(d, extra = {}) { if (S.waiting || S.over) return; if (M.online) { if (!play({ t: 'd', d: { n: d.n, m: d.m }, x: extra })) return; } else addDart(M, d, extra); mult = 1; update(); render(); navigator.vibrate?.(18); }
+function nextPlayer() { if (!S) return; if (S.over) { clearTimeout(auto); return go('result'); } if (M.online) { if (!play({ t: 'n' })) return; } else next(M); update(); render(); }
 
 const marks = (n) => `<svg class="mk" viewBox="0 0 24 24" aria-label="${n} ze 3">${n > 0 ? '<path d="M6 18L18 6"/>' : ''}${n > 1 ? '<path d="M6 6l12 12"/>' : ''}${n > 2 ? '<circle cx="12" cy="12" r="10"/>' : ''}</svg>`;
 function cricket() {
@@ -226,11 +324,11 @@ function titleOf() { const o = M.cfg.o; return M.cfg.game === 'x01' ? `${o.start
 function match() {
   const i = S.legWin && S.legWin.length === 1 ? S.legWin[0] : S.cur, p = S.players[i], T = S.turn, st = p.stat, x01 = M.cfg.game === 'x01', isC = M.cfg.game === 'cricket', manual = !M.cam, V = S.view[i];
   const slots = [0, 1, 2].map((k) => {
-    const e = T.darts[k]; if (!e) return `<button class="slot empty${k === T.darts.length && !S.waiting ? ' now' : ''}" data-a="pad" ${S.waiting ? 'disabled' : ''} aria-label="Zadat ${k + 1}. šipku"></button>`;
-    return `<button class="slot${e.alt?.length ? ' maybe' : ''}" data-a="edit" data-v="${e.log}" data-k="${k}" aria-label="${k + 1}. šipka ${label(e.d)}, opravit"><b>${label(e.d)}</b>${e.alt?.length ? `<i>nebo ${e.alt[0]}?</i>` : e.d.m > 1 && e.d.n && e.d.n !== 25 ? `<i>${value(e.d)}</i>` : ''}</button>`;
+    const e = T.darts[k]; if (!e) return `<button class="slot empty${k === T.darts.length && !S.waiting ? ' now' : ''}" data-a="pad" ${S.waiting || remote(S.cur) ? 'disabled' : ''} aria-label="Zadat ${k + 1}. šipku"></button>`;
+    return `<button class="slot${e.alt?.length && !remote(T.player) ? ' maybe' : ''}" ${remote(T.player) ? 'disabled' : ''} data-a="edit" data-v="${e.log}" data-k="${k}" aria-label="${k + 1}. šipka ${label(e.d)}, opravit"><b>${label(e.d)}</b>${e.alt?.length && !remote(T.player) ? `<i>nebo ${e.alt[0]}?</i>` : e.d.m > 1 && e.d.n && e.d.n !== 25 ? `<i>${value(e.d)}</i>` : ''}</button>`;
   }).join('');
   const g = M.cfg.game, sum = T.bust ? 0 : ['x01', 'countup', 'free', 'gotcha', 'finish'].includes(g) ? T.darts.reduce((s, e) => s + value(e.d), 0) : ['killer', 'clock'].includes(g) ? null : T.pts, others = S.players.map((q, k) => [q, k]).filter(([, k]) => k !== i);
-  const line = S.over ? 'Konec zápasu' : S.legWin ? 'Leg je tvůj' : T.bust ? 'Přehoz' : S.route ? S.route.map(label).join('  ') : g === 'killer' ? `${V.sub}${S.L.p[i].killer || !S.target ? '' : `  Tref ${label(S.target)}`}` : V.sub;
+  const line = S.over ? 'Konec zápasu' : S.legWin ? (remote(i) ? `Leg má ${p.name}` : 'Leg je tvůj') : T.bust ? 'Přehoz' : S.route ? S.route.map(label).join('  ') : g === 'killer' ? `${V.sub}${S.L.p[i].killer || !S.target ? '' : `  Tref ${label(S.target)}`}` : V.sub;
   const head = S.route && !S.legWin ? '<span class="hint">Zavřeš</span>' : '';
   return `<div class="flood" ${fill(p)}>
     <header class="top"><button class="ib" data-a="menu" aria-label="Nabídka">${icon('more')}</button><span class="ttl">${esc(titleOf())}</span><span class="rnd">${plural(S.round, 'kolo', 'kolo', 'kolo').replace(/^(\d+) kolo$/, '$1. kolo')}</span></header>
@@ -242,9 +340,10 @@ function match() {
     </section></div>
     <aside class="side">
       ${others.length && !isC ? `<ul class="others n${others.length}">${others.map(([q, k]) => `<li ${fill(q)} class="${S.L.p[k].lives === 0 || S.L.p[k].out ? 'dead' : ''}"><span class="nm">${esc(q.name)}<small>${esc([legsText(q), S.view[k].sub].filter(Boolean).join(', '))}</small></span><b>${esc(S.view[k].main)}</b></li>`).join('')}</ul>` : ''}
-      ${manual && !isBot(S.cur) && !S.waiting ? keypad() : ''}
+      ${manual && !away(S.cur) && !S.waiting ? keypad() : ''}
       ${M.cam ? `<p class="camchip${cam.live ? '' : ' off'}">${icon('cam')}<span>${camText()}</span></p>` : ''}
-      <nav class="acts"><button class="soft" data-a="undo" ${M.log.length ? '' : 'disabled'}>${icon('undo')}Zpět</button>${manual ? '' : `<button class="soft" data-a="pad" ${S.waiting || isBot(S.cur) ? 'disabled' : ''}>Zadat</button>`}<button class="go" data-a="next" ${isBot(S.cur) && !S.legWin ? 'disabled' : ''}>${S.over ? 'Výsledky' : S.legWin ? 'Další leg' : S.players.length > 1 ? 'Další hráč' : 'Další kolo'}</button></nav>
+      ${M.online ? '<p class="netchip" role="status" hidden></p>' : ''}
+      <nav class="acts"><button class="soft" data-a="undo" ${myLast() ? '' : 'disabled'}>${icon('undo')}Zpět</button>${manual ? '' : `<button class="soft" data-a="pad" ${S.waiting || away(S.cur) ? 'disabled' : ''}>Zadat</button>`}<button class="go" data-a="next" ${away(S.cur) && !S.legWin && !S.over ? 'disabled' : ''}>${S.over ? 'Výsledky' : remote(S.cur) && !S.legWin ? 'Hází soupeř' : S.legWin ? 'Další leg' : S.players.length > 1 ? 'Další hráč' : 'Další kolo'}</button></nav>
     </aside>`;
 }
 const keypad = () => `<div class="pad"><div class="keys">${Array.from({ length: 20 }, (_, k) => k + 1).map((n) => `<button data-a="key" data-v="${n}" aria-label="${mult === 3 ? 'triple ' : mult === 2 ? 'double ' : ''}${n}">${mult === 3 ? 'T' : mult === 2 ? 'D' : ''}${n}</button>`).join('')}<button data-a="key" data-v="25">${mult === 2 ? 'Bull' : '25'}</button></div>
@@ -252,7 +351,7 @@ const keypad = () => `<div class="pad"><div class="keys">${Array.from({ length: 
 
 function padSheet(index = null, k = null) {
   return () => {
-    const e = index !== null && S.turn.darts.find((x) => x.log === index), im = snaps.get(index);
+    const e = index !== null && [...S.turn.darts, ...S.turns.flatMap((t) => t.darts)].find((x) => x.log === index), im = snaps.get(index);
     return `<h2>${index === null ? 'Kam šipka padla?' : `${k + 1}. šipka: co opravdu padlo?`}</h2>
       ${e?.alt?.length ? `<div class="chips alts">${[label(e.d), ...e.alt].map((l) => `<button data-a="fix" data-v="${l}" data-i="${index}">${l}</button>`).join('')}</div>` : ''}
       ${im ? `<div class="shot"><img src="${im}" alt="Záběr zásahu"><p>Kroužek ukazuje, kam podle kamery dopadl hrot.</p></div>` : ''}
@@ -260,15 +359,19 @@ function padSheet(index = null, k = null) {
   };
 }
 let editing = null;
-function entered(d) { mult = 1; if (editing !== null) { const i = editing; editing = null; editDart(M, i, d); sheet = null; update(false); render(); caller.say(['fixed'], { cut: true }); toast('Opraveno'); } else { sheet = null; throwDart(d); if (S.over) render(); } }
+function entered(d) { mult = 1; if (editing !== null) { const i = editing; editing = null; if (M.online) play({ t: 'e', r: M.log[i].i, d: { n: d.n, m: d.m } }); else editDart(M, i, d); sheet = null; update(false); render(); caller.say(['fixed'], { cut: true }); toast('Opraveno'); } else { sheet = null; throwDart(d); if (S.over) render(); } }
 
 const menu = () => `<h2>Nabídka</h2><div class="list">
   <button data-a="mute">${icon(db.voice.on ? 'sound' : 'mute')}${db.voice.on ? 'Vypnout hlasatele' : 'Zapnout hlasatele'}</button>
   <button data-a="recam">${icon('cam')}${M.cam && cam.live ? 'Zaměřit terč znovu' : 'Zapnout kameru'}</button>
   ${M.cam ? `<button data-a="uncam">${icon('hand')}Zadávat ručně bez kamery</button>` : ''}
+  ${M.online && myTurn() ? `<button data-a="lastturn">${icon('undo')}Opravit moje poslední kolo</button>` : ''}
   <button data-a="settings">${icon('gear')}Nastavení hlasu a terče</button>
   ${M.cfg.game === 'free' ? `<button data-a="finish">${icon('stats')}Ukončit a zobrazit výsledky</button>` : ''}
-  <button data-a="quit">${icon('close')}Odejít ze hry</button></div><p class="about">Rozehraná hra zůstane uložená, můžeš se k ní vrátit.</p>`;
+  <button data-a="quit">${icon('back')}Odejít ze hry</button>${M.online ? `<button data-a="end-net">${icon('close')}Ukončit online zápas</button>` : ''}</div><p class="about">${M.online ? 'Když jen odejdeš, zápas na tebe počká. Ukončením skončí oběma.' : 'Rozehraná hra zůstane uložená, můžeš se k ní vrátit.'}</p>`;
+/** Moje poslední kolo v online zápase, ať jde opravit i potom, co už hází soupeř. */
+const myTurn = () => S.turns.findLast((t) => !remote(t.player) && t.darts.length);
+const lastTurn = () => `<h2>Moje poslední kolo</h2><p class="about">Klepni na šipku, která nesedí.</p><div class="chips alts">${myTurn().darts.map((e, k) => `<button data-a="edit" data-v="${e.log}" data-k="${k}">${label(e.d)}</button>`).join('')}</div>`;
 
 /* ---------- výsledek ---------- */
 function result() {
@@ -280,8 +383,8 @@ function result() {
     <div class="who"><span>${solo ? 'Hotovo' : one ? 'Vítěz' : w.length ? 'Remíza' : 'Bez vítěze'}</span><h1 class="score" data-fit><span>${esc(solo ? S.view[0].main || P[0].name : one ? one.name : w.map((i) => P[i].name).join(' a ') || 'Nikdo')}</span></h1></div></div>
     <main class="scroll pad"><div class="tablewrap"><table class="stats"><thead><tr><th></th>${P.map((p) => `<th ${fill(p)}><i></i>${esc(p.name)}</th>`).join('')}</tr></thead><tbody>${rows.map(([n, f]) => `<tr><th>${n}</th>${P.map((p, i) => `<td>${esc(f(p, i))}</td>`).join('')}</tr>`).join('')}</tbody></table></div>
     ${P.some((p) => p.stat.xy.length > 2) ? `<div class="maps">${P.filter((p) => p.stat.xy.length > 2).map((p) => `<figure>${boardSVG({ dots: p.stat.xy.map(([x, y]) => [x, y, color(p.color)]) })}<figcaption>${esc(p.name)}, ${plural(p.stat.xy.length, 'zásah', 'zásahy', 'zásahů')}</figcaption></figure>`).join('')}</div>` : ''}
-    <button class="link" data-a="reopen">Poslední šipka nesedí, vrátit se do hry</button></main>
-    <footer class="bar"><button class="soft" data-a="home">Jiná hra</button><button class="go" data-a="again">${solo ? 'Hrát znovu' : 'Odveta'}</button></footer>`;
+    ${!M.online || (room && myLast()) ? '<button class="link" data-a="reopen">Poslední šipka nesedí, vrátit se do hry</button>' : ''}${M.online && !room ? '<p class="about">Soupeř už ze zápasu odešel.</p>' : ''}</main>
+    <footer class="bar"><button class="soft" data-a="home">Jiná hra</button><button class="go" data-a="again" ${M.online && !room ? 'disabled' : ''}>${solo ? 'Hrát znovu' : 'Odveta'}</button></footer>`;
 }
 function finishFree() { S.over = { win: [] }; record(M, S); db.live = null; save(); go('result'); }
 
@@ -309,9 +412,10 @@ function settings() {
     <label class="field">Hlasitost<input type="range" min="0.2" max="1" step="0.1" value="${v.volume}" data-c="volume"></label><button class="soft wide" data-a="test">${icon('sound')}Vyzkoušet hlas</button></section>
   <section><h2>Terč</h2><div class="levels">${Object.entries(BOARDS).map(([k, b]) => `<button data-a="board" data-v="${k}" aria-pressed="${db.board === k}"><b>${b.name}</b></button>`).join('')}</div></section>
   <section><h2>Kam s telefonem</h2><ol class="how"><li>Postav telefon na stativ nebo polici 0,7 až 1,2 m od terče, stranou od letu šipek.</li><li>Zadní kamera míří na terč šikmo, asi 25 až 50° od přímého pohledu. Zepředu šipka zakryje místo, kam dopadla.</li><li>V obraze musí být celý terč i s čísly.</li><li>Rozsviť na terč co nejrovnoměrněji. Nejlíp se poznají světlé nebo barevné hroty.</li><li>Po třetí šipce vyndej všechny šipky, hra sama přejde na dalšího hráče.</li></ol></section>
-  <section><h2>Data</h2><p class="about">Obraz z kamery se zpracuje v telefonu a nikam se neposílá. Hráči a výsledky zůstávají jen v tomhle zařízení.</p><button class="soft wide" data-a="wipe">Smazat historii her</button></section></main>`;
+  <section><h2>Data</h2><p class="about">Obraz z kamery se zpracuje v telefonu a nikam se neposílá. Hráči a výsledky zůstávají jen v tomhle zařízení. Při online zápase se soupeři posílají jména a hody, zašifrovaně přes veřejné servery.</p><button class="soft wide" data-a="wipe">Smazat historii her</button></section></main>`;
 }
-const SCREENS = { home, camera, match, result, stats, settings };
+const SCREENS = { home, camera, match, result, stats, settings, online, join };
+after.match = netChip;
 
 /* ---------- ovládání ---------- */
 const leaveCam = () => { calKey++; hand = null; cal = null; };
@@ -319,7 +423,13 @@ const A = {
   x01: (v) => { setup().game = 'x01'; setup().o.x01 = { ...setup().o.x01, start: +v }; save(); render(); },
   game: (v) => { setup().game = v; save(); render(); }, more: () => { more = !more; render(); },
   legs: (v) => { setup().legs = +v; save(); render(); }, sets: (v) => { setup().sets = +v; save(); render(); }, cam: (v) => { setup().cam = v === '1'; save(); render(); },
-  start, resume, stats: () => go('stats'), settings: () => go('settings'), back: () => history.back(), home: () => { clearTimeout(bot); clearTimeout(auto); go('home'); },
+  start, resume, stats: () => go('stats'), settings: () => go('settings'), back: () => history.back(), home: () => { clearTimeout(bot); clearTimeout(auto); if (M?.online && S?.over) leaveNet(); go('home'); },
+  net: (v) => { setup().net = v === '1'; save(); render(); }, invite, lobby: () => { caller.unlock(); awake(true); go(db.net.role === 'h' ? 'online' : 'join'); }, 'cancel-net': () => { leaveNet(); awake(false); go('home'); }, 'end-net': () => { leaveNet(); caller.stop(); cam.stop(); awake(false); go('home'); },
+  share: () => navigator.share({ title: 'Šipkomat', text: `Pojď si dát šipky na ${inviteTitle(room.N.offer)}, každý u svého terče.`, url: link() }).catch(() => {}),
+  copy: async () => { try { await navigator.clipboard.writeText(link()); toast('Odkaz je zkopírovaný'); } catch { openSheet(() => `<h2>Odkaz na zápas</h2><label class="field">Podrž a zkopíruj<input readonly value="${esc(link())}"></label><button class="go" data-a="sheet-close">Hotovo</button>`); } },
+  join: () => { joinErr = ''; closeNet(); go('join'); $('#code')?.focus(); }, 'join-back': () => { backNet(); go('home'); }, 'other-code': () => { closeNet(); joinErr = ''; dropHash(); render(); $('#code')?.focus(); },
+  find: () => { const c = cleanCode($('#code').value); if (!validCode(c)) { joinErr = 'Kód má osm písmen a číslic. Zkontroluj ho a zkus to znovu.'; const v = $('#code').value; render(); $('#code').value = v; $('#code').focus(); return; } caller.unlock(); lookFor(c); },
+  'join-go': () => { caller.unlock(); const p = myself(), N = room.N; N.mine = p.id; db.net = N; if (db.live?.online) db.live = null; dropHash(); room.ses.join(card(p)); save(true); awake(true); render(); }, lastturn: () => openSheet(lastTurn),
   add: () => { const p = db.people.find((q) => q.plain && !setup().players.some((x) => x.id === q.id)) || Object.assign(addPerson(`Hráč ${setup().players.length + 1}`), { plain: true }); p.name = p.plain ? `Hráč ${setup().players.length + 1}` : p.name; setup().players.push({ id: p.id }); save(); openSheet(playerSheet(setup().players.length - 1)); },
   'add-bot': () => { setup().players.push({ bot: 2 }); save(); openSheet(playerSheet(setup().players.length - 1)); },
   player: (v) => openSheet(playerSheet(+v)), drop: (v) => { setup().players.splice(+v, 1); save(); render(); },
@@ -334,17 +444,18 @@ const A = {
   menu: () => openSheet(menu), mute: () => { db.voice.on = !db.voice.on; if (!db.voice.on) caller.stop(); save(); closeSheet(); toast(db.voice.on ? 'Hlasatel zapnutý' : 'Hlasatel vypnutý'); },
   recam: () => { sheet = null; cam.stop(); camOpen(() => { M.cam = true; update(false); go('match'); }); }, uncam: () => { cam.stop(); M.cam = false; sheet = null; update(false); render(); },
   quit: () => { clearTimeout(bot); clearTimeout(auto); caller.stop(); cam.stop(); awake(false); go('home'); }, finish: finishFree,
-  undo: () => { undo(M); caller.stop(); update(false); caller.say(['undo'], { cut: true }); render(); }, next: () => nextPlayer(),
+  undo: () => { if (M.online) { if (!play({ t: 'u', r: M.log.findLast((e) => e.t === 'd')?.i })) return; } else undo(M); caller.stop(); update(false); caller.say(['undo'], { cut: true }); render(); }, next: () => nextPlayer(),
   pad: () => { editing = null; mult = 1; if (M.cam) openSheet(padSheet()); }, edit: (v, b) => { editing = +v; mult = 1; openSheet(padSheet(+v, +b.dataset.k)); },
   fix: (v, b) => { editing = +b.dataset.i; entered(parseLabel(v)); }, mult: (v) => { mult = mult === +v ? 1 : +v; render(); },
   key: (v) => { const n = +v; entered(n === 0 ? dart(0, 0) : n === 50 ? dart(25, 2) : n === 25 ? dart(25, mult === 2 ? 2 : 1) : dart(n, mult)); },
-  again: () => { const c = M.cfg; M = newMatch({ ...c, players: c.players.length > 1 ? [...c.players.slice(1), c.players[0]] : c.players, seed: 1 + (Date.now() % 1e6) }); M.cam = cam.live && setup().cam; snaps = new Map(); enter(true); },
-  reopen: () => { unrecord(M); undo(M); update(false); go('match'); },
+  again: () => { if (M.online) { caller.unlock(); if (play({ t: 'again' }) && !room.ses.alive) toast('Odveta začne, jakmile ji soupeřův telefon potvrdí'); return; } const c = M.cfg; M = newMatch({ ...c, players: c.players.length > 1 ? [...c.players.slice(1), c.players[0]] : c.players, seed: 1 + (Date.now() % 1e6) }); M.cam = cam.live && setup().cam; snaps = new Map(); enter(true); },
+  reopen: () => { if (M.online) { if (!play({ t: 'u', r: M.log.findLast((e) => e.t === 'd')?.i })) return; } else undo(M); unrecord(M); update(false); go('match'); },
   who: (v) => { who = +v; render(); }, darts: (v) => { db.voice.darts = v; save(); render(); }, board: (v) => { db.board = v; save(); render(); },
   test: () => { caller.unlock(); caller.stop(); caller.say(['t20', 'n20', 'd20', 'n100', 'nice', ...(canName() ? [{ text: roster()[0]?.name || 'Hráč 1' }] : ['p1']), 'left', 'n40']); },
   wipe: () => openSheet(() => `<h2>Smazat historii?</h2><p class="about">Zmizí ${plural(db.history.length, 'hra', 'hry', 'her')} i statistiky všech hráčů. Nejde to vrátit.</p><button class="go" data-a="wipe-yes">Smazat historii</button><button class="soft wide" data-a="sheet-close">Nechat</button>`),
   'wipe-yes': () => { db.history = []; save(); closeSheet(); toast('Historie je smazaná'); },
 };
+const dropHash = () => { if (location.hash) history.replaceState(history.state, '', location.pathname + location.search); };
 const parseLabel = (s) => (s === 'BULL' ? dart(25, 2) : s === '25' ? dart(25, 1) : s === '0' ? dart(0, 0) : s[0] === 'T' ? dart(+s.slice(1), 3) : s[0] === 'D' ? dart(+s.slice(1), 2) : dart(+s, 1));
 
 document.addEventListener('click', (e) => {
@@ -352,16 +463,23 @@ document.addEventListener('click', (e) => {
   const s = e.target.closest('svg.pick'); if (s) { const r = s.getBoundingClientRect(), k = 248 / r.width, x = ((e.clientX - r.left) * k - 124) / 100, y = -((e.clientY - r.top) * k - 124) / 100; entered(hitAt(x, y, BOARDS.soft155)); }
 });
 document.addEventListener('change', (e) => { const k = e.target.dataset?.c; if (!k) return; db.voice[k] = e.target.type === 'checkbox' ? e.target.checked : +e.target.value; if (k === 'on' && !db.voice.on) caller.stop(); save(); });
-document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && sheet) A['sheet-close'](); if (e.key === 'Enter' && e.target.id === 'nm') $('[data-a="name"]')?.click(); });
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && sheet) A['sheet-close'](); if (e.key === 'Enter' && e.target.id === 'nm') $('[data-a="name"]')?.click(); if (e.key === 'Enter' && e.target.id === 'code') A.find(); if (e.key === 'Enter' && e.target.id === 'nick') e.target.blur(); });
+document.addEventListener('input', (e) => { if (e.target.id === 'nick') { setup().nick = e.target.value; save(); } });
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') { if (screen === 'match' || screen === 'camera') awake(true); caller.ctx?.resume?.(); } else save(true); });
 let rz = 0; addEventListener('resize', () => { cancelAnimationFrame(rz); rz = requestAnimationFrame(() => { fit(root); if (screen === 'camera') drawGrid(); }); });
 addEventListener('popstate', () => {
+  if (!history.state && location.hash) return; // nový odkaz na zápas, převezme ho hashchange
   const to = history.state?.s || 'home'; if (sheet) { sheet = null; history.pushState({ s: screen }, ''); render(); return; }
   if (screen === 'match' && to !== 'settings') { clearTimeout(bot); clearTimeout(auto); caller.stop(); }
   if (screen === 'camera') { leaveCam(); if (to !== 'match') cam.stop(); }
-  screen = to === 'camera' || (to === 'match' && (!M || !S || S.over)) || (to === 'result' && !S?.over) ? 'home' : to; if (screen === 'match') update(false); render();
+  if (screen === 'join') backNet();
+  screen = to === 'camera' || (to === 'online' && !(room && !room.N.m && room.role === 'h')) || to === 'join' || (to === 'match' && (!M || !S || S.over)) || (to === 'result' && !S?.over) ? 'home' : to; if (screen === 'match') update(false); render();
 });
 window.speechSynthesis?.addEventListener?.('voiceschanged', () => {});
-history.replaceState({ s: 'home' }, ''); render(); document.fonts?.ready.then(() => fit(root));
+history.replaceState({ s: 'home' }, '');
+if (db.net) openNet(db.net, true); else if (db.live?.online) db.live = null;
+render(); document.fonts?.ready.then(() => fit(root));
 if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js');
-window.sipkomat = { cam, caller, get state() { return S; }, get match() { return M; } }; // pro testy
+const fromHash = () => { const c = cleanCode(/^#zapas=([\w-]+)$/.exec(location.hash)?.[1]); if (validCode(c)) lookFor(c); };
+addEventListener('hashchange', fromHash); fromHash();
+window.sipkomat = { cam, caller, get room() { return room; }, get state() { return S; }, get match() { return M; } }; // pro testy

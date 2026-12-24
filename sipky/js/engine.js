@@ -41,6 +41,8 @@ export function replay(match) {
   newLeg();
   for (const e of log) {
     S.says = []; if (S.over) break;
+    // online zápas: hod nebo předání od toho, kdo zrovna není na řadě, se přeskočí
+    if (e.s !== undefined && e.s !== cfg.players[S.cur].side && !(e.t === 'n' && S.legWin)) continue;
     if (e.t === 'd') {
       if (S.turn.closed) continue;
       let d = dart(e.d.n, e.d.m); if (cfg.o.bull === 'fat' && d.n === 25) d = dart(25, 2);
@@ -79,7 +81,7 @@ export const addDart = (m, d, extra = {}) => { m.log.push({ t: 'd', d: { n: d.n,
 export const next = (m) => { m.log.push({ t: 'n' }); return m; };
 /** Zpět: ubere poslední šipku (i přes hranici kola). */
 export function undo(m) { while (m.log.length && m.log[m.log.length - 1].t === 'n') m.log.pop(); m.log.pop(); return m; }
-export function editDart(m, index, d) { const e = m.log[index]; if (e?.t === 'd') { m.log[index] = { t: 'd', d: { n: d.n, m: d.m }, fixed: true }; } return m; }
+export function editDart(m, index, d) { const e = m.log[index]; if (e?.t === 'd') { m.log[index] = { t: 'd', d: { n: d.n, m: d.m }, fixed: true, ...(e.i ? { i: e.i, s: e.s } : {}) }; } return m; }
 
 export const avg3 = (s) => (s.darts ? (s.pts / s.darts) * 3 : 0);
 export const first9 = (s) => (s.firstN ? (s.first / s.firstN) * 3 : 0);
