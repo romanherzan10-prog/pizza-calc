@@ -1,0 +1,367 @@
+// Obrazovky a řízení hry.
+import { BOARDS, dart, hitAt, label, value } from './board.js';
+import { LEVELS, throwAt } from './bot.js';
+import { Camera, closeup } from './camera.js';
+import { addDart, avg3, editDart, first9, mpr, newMatch, next, outPct, replay, undo } from './engine.js';
+import { GAMES, GAME_ORDER } from './games.js';
+import { apply, fromPoints } from './homography.js';
+import { rotateH } from './calibrate.js';
+import { fullView } from './tracker.js';
+import { COLORS, addPerson, db, optionsOf, person, record, save, totals, unrecord } from './store.js';
+import { boardSVG, esc, fit, icon, num, plural } from './ui.js';
+import { Caller, script } from './voice.js';
+
+const root = document.getElementById('app'), $ = (q, r = document) => r.querySelector(q);
+const caller = new Caller(db.voice);
+let screen = 'home', sheet = null, M = null, S = null, bot = 0, auto = 0, mult = 1, snaps = new Map(), note = null, notice = 0;
+
+/* ---------- obecné ---------- */
+const color = (i) => COLORS[i % COLORS.length][0];
+const fill = (p) => `style="--f:${color(p.color ?? 0)}"`;
+function go(name) { screen = name; sheet = null; render(); window.scrollTo(0, 0); if (name !== history.state?.s) history.pushState({ s: name }, ''); }
+function render() {
+  const y = $('.scroll')?.scrollTop || 0;
+  root.className = 's-' + screen; root.innerHTML = SCREENS[screen]() + (sheet ? `<div class="veil" data-a="sheet-close"></div><section class="sheet" role="dialog" aria-modal="true" tabindex="-1">${sheet()}</section>` : '') + (note ? `<div class="toast" role="status">${esc(note)}</div>` : '');
+  if ($('.scroll')) $('.scroll').scrollTop = y;
+  if (screen !== 'camera') { cam.video.style.cssText = ''; document.getElementById('hold').append(cam.video); } // video mimo stránku by prohlížeč zastavil
+  after[screen]?.(); fit(root);
+}
+const after = {};
+function openSheet(f) { sheet = f; render(); $('.sheet')?.focus({ preventScroll: true }); }
+function closeSheet() { sheet = null; render(); }
+function toast(t, ms = 2600) { note = t; clearTimeout(notice); notice = setTimeout(() => { note = null; $('.toast')?.remove(); }, ms); $('.toast')?.remove(); root.insertAdjacentHTML('beforeend', `<div class="toast" role="status">${esc(t)}</div>`); }
+const seg = (name, list, cur, cls = '') => `<div class="seg ${cls}" role="group">${list.map(([v, t]) => `<button data-a="${name}" data-v="${esc(v)}" aria-pressed="${String(v) === String(cur)}">${esc(t)}</button>`).join('')}</div>`;
+let lockW = null;
+async function awake(on) { try { if (on) lockW = await navigator.wakeLock?.request('screen'); else { await lockW?.release(); lockW = null; } } catch { /* nejde to */ } }
+
+/* ---------- nová hra ---------- */
+let more = false;
+const setup = () => db.setup;
+const roster = () => setup().players.map((p) => (p.bot !== undefined ? { id: null, bot: p.bot, name: LEVELS[p.bot].name, color: 6 } : person(p.id))).filter(Boolean);
+const gameTitle = (game, o) => (game === 'x01' ? String(o.start) : GAMES[game].name);
+
+function home() {
+  const s = setup(), G = GAMES[s.game], o = optionsOf(s.game), pl = roster(), need = G.min || 1;
+  const main = s.game === 'x01' ? ['out'] : G.options.slice(0, 2).map((x) => x.id), rest = G.options.filter((x) => !main.includes(x.id) && x.id !== 'start');
+  const opt = (x) => `<div class="opt"><span class="lab">${esc(x.name)}</span>${seg('opt:' + x.id, x.values, o[x.id])}</div>`;
+  const canStart = pl.length >= need;
+  return `<header class="top"><h1>Šipkomat</h1><button class="ib" data-a="stats" aria-label="Statistiky">${icon('stats')}</button><button class="ib" data-a="settings" aria-label="Nastavení">${icon('gear')}</button></header>
+  <main class="scroll home">
+    ${db.live ? `<button class="resume" data-a="resume"><b>Pokračovat v rozehrané hře</b><span>${esc(gameTitle(db.live.cfg.game, db.live.cfg.o))}, ${esc(db.live.cfg.players.map((p) => p.name).join(' a '))}</span></button>` : ''}
+    <section><h2>Hra</h2>
+      <div class="starts" role="group" aria-label="X01">${GAMES.x01.options[0].values.map(([v]) => `<button data-a="x01" data-v="${v}" aria-pressed="${s.game === 'x01' && o.start === v}">${v}</button>`).join('')}</div>
+      <div class="games" role="group" aria-label="Další hry">${GAME_ORDER.filter((g) => g !== 'x01').map((g) => `<button data-a="game" data-v="${g}" aria-pressed="${s.game === g}"><b>${esc(GAMES[g].name)}</b><span>${esc(GAMES[g].tag)}</span></button>`).join('')}</div>
+      <p class="about">${esc(G.about)}</p>
+      ${G.options.filter((x) => main.includes(x.id)).map(opt).join('')}
+      ${rest.length || G.legs ? `<button class="link" data-a="more" aria-expanded="${more}">${more ? 'Skrýt další pravidla' : 'Další pravidla (nepovinné)'}</button>` : ''}
+      ${more ? rest.map(opt).join('') + (G.legs ? `<div class="opt"><span class="lab">Hraje se na vítězné legy</span>${seg('legs', [1, 2, 3, 4, 5].map((v) => [v, v]), s.legs)}</div>` : '') + (G.sets ? `<div class="opt"><span class="lab">Sety</span>${seg('sets', [1, 2, 3].map((v) => [v, v]), s.sets)}</div>` : '') : ''}
+    </section>
+    <section><h2>Hráči</h2>
+      <ul class="players">${pl.map((p, i) => `<li ${fill(p)}><button class="pname" data-a="player" data-v="${i}"><b>${esc(p.name)}</b><span>${p.bot != null ? 'počítač' : i === 0 && pl.length > 1 ? 'začíná' : ''}</span></button>${pl.length > 1 ? `<button class="ib" data-a="drop" data-v="${i}" aria-label="Odebrat ${esc(p.name)}">${icon('close')}</button>` : ''}</li>`).join('')}</ul>
+      ${pl.length < 8 ? `<div class="row"><button class="soft" data-a="add">${icon('plus')}Přidat hráče</button><button class="soft" data-a="add-bot">${icon('plus')}Přidat počítač</button></div>` : ''}
+    </section>
+    <section><h2>Kdo počítá</h2>${seg('cam', [['1', 'Kamera telefonu'], ['0', 'Zadám ručně']], s.cam ? '1' : '0', 'wide')}
+      <p class="about">${s.cam ? 'Telefon opřeš tak, aby viděl na terč. Každou šipku pozná a ohlásí sám.' : 'Zásahy naťukáš na klávesnici. Hlasatel je ohlásí stejně.'}</p></section>
+  </main>
+  <footer class="bar"><button class="go" data-a="start" ${canStart ? '' : 'disabled'}>${canStart ? `Začít ${esc(gameTitle(s.game, o))}` : `${esc(G.name)} je pro ${need} a víc hráčů`}</button></footer>`;
+}
+
+function playerSheet(i) {
+  const p = roster()[i], isBot = p.bot != null;
+  if (isBot) return () => `<h2>Síla počítače</h2><div class="levels">${LEVELS.map((l, k) => `<button data-a="level" data-i="${i}" data-v="${k}" aria-pressed="${setup().players[i].bot === k}"><b>${l.name}</b><span>průměr asi ${[35, 43, 52, 66, 84, 104, 121][k]}</span></button>`).join('')}</div><button class="go" data-a="sheet-close">Hotovo</button>`;
+  const others = db.people.filter((q) => !q.plain && !setup().players.some((x) => x.id === q.id));
+  return () => `<h2>Hráč</h2><label class="field">Jméno<input id="nm" value="${p.plain ? '' : esc(p.name)}" placeholder="${esc(p.name)}" maxlength="16" autocomplete="off" autocapitalize="words" enterkeyhint="done"></label>
+    ${others.length ? `<p class="lab">Už tu hráli</p><div class="chips">${others.map((q) => `<button data-a="swap" data-i="${i}" data-v="${q.id}" style="--f:${color(q.color)}">${esc(q.name)}</button>`).join('')}</div>` : ''}
+    <p class="lab">Barva letek</p><div class="flights" role="group" aria-label="Barva letek">${COLORS.map(([c, n], k) => `<button data-a="flight" data-i="${i}" data-v="${k}" style="--f:${c}" aria-label="${n}" aria-pressed="${p.color === k}"></button>`).join('')}</div>
+    <button class="go" data-a="name" data-i="${i}">Uložit hráče</button>`;
+}
+
+/* ---------- kamera ---------- */
+let cal = null, calKey = 0, hand = null, nextAfterCam = null, camErr = null, misses = 0, still = 0, zoom = null;
+const cam = new Camera(onCam);
+
+function camera() {
+  const q = cal ? quality(cal) : { ok: false, t: camErr || (misses > 5 ? 'Terč pořád nevidím. Musí být v obraze celý, i s čísly.' : 'Hledám terč. Namiř na něj zadní kameru.') };
+  if (camErr) return `<header class="top"><button class="ib" data-a="cam-back" aria-label="Zpět">${icon('back')}</button><h1>Kamera</h1></header><main class="scroll pad"><p class="big">${esc(camErr)}</p><button class="go" data-a="cam-retry">Zkusit znovu</button><button class="soft wide" data-a="cam-skip">Hrát bez kamery</button></main>`;
+  return `<div class="stage"><div class="view"></div><svg class="over" aria-hidden="true"></svg></div>
+  <header class="top glass"><button class="ib" data-a="cam-back" aria-label="Zpět">${icon('back')}</button><h1>${hand ? 'Posun bodů' : 'Zaměření terče'}</h1></header>
+  <section class="aim"><p class="state ${cal ? (q.ok ? 'good' : 'warn') : ''}" role="status">${esc(hand ? 'Přetáhni čtyři body na vnější okraj doublů u čísel 20, 6, 3 a 11.' : q.t)}</p>
+    ${hand ? `<div class="row"><button class="soft" data-a="hand-off">Zrušit</button><button class="go" data-a="hand-ok">Použít body</button></div>`
+    : `<div class="row tools"><button class="soft" data-a="turn" data-v="-1" ${cal ? '' : 'disabled'}>${icon('left')}Otočit vlevo</button><button class="soft" data-a="turn" data-v="1" ${cal ? '' : 'disabled'}>${icon('right')}Otočit vpravo</button><button class="soft" data-a="hand-on">Zadat body</button></div>
+    <button class="go" data-a="cam-ok" ${cal ? '' : 'disabled'}>${cal ? 'Mřížka sedí, terč je prázdný' : 'Čekám na terč'}</button>`}
+    ${cal || hand ? '' : `<button class="link" data-a="cam-skip">Hrát bez kamery</button>`}</section>`;
+}
+after.camera = () => { const v = $('.view'); if (v) { v.append(cam.video); cam.video.play?.().catch(() => {}); drawGrid(); } };
+
+function quality(c) {
+  const v = fullView(c.H, c.rad, BOARDS[db.board].mm, c.W, c.Hh), px = v.pxmm * v.mm * 2; let clip = false;
+  for (let a = 0; a < 6.28; a += 0.3) { const [x, y] = apply(c.H, Math.cos(a) * 1.1, Math.sin(a) * 1.1); if (x < 0 || y < 0 || x > c.W || y > c.Hh) clip = true; }
+  if (c.light !== undefined && c.light < 34) return { ok: false, t: 'Je málo světla. Rozsviť lampu nad terčem.' };
+  if (px < 420) return { ok: false, t: 'Terč je v obraze malý. Dej telefon blíž.' };
+  if (clip) return { ok: false, t: 'Terč je uříznutý. Posuň telefon, ať kolem něj zbude místo.' };
+  if (v.tilt < 15) return { ok: false, t: 'Telefon je moc zepředu. Posuň ho víc na stranu, ať šipka nezakryje svůj hrot.' };
+  if (v.tilt > 60) return { ok: false, t: 'Telefon je moc z boku. Posuň ho víc před terč.' };
+  return { ok: true, t: `Terč mám, úhel ${Math.round(v.tilt)}° je dobrý. Zkontroluj, že 20 sedí nahoře.` };
+}
+/** Převod souřadnic videa na plochu náhledu. Nalezený terč se přiblíží, ať jde mřížka zkontrolovat. */
+function viewMap() {
+  const b = $('.view').getBoundingClientRect(), [W, H] = cam.size, c = hand ? null : still > 1 && cal; let k = Math.min(b.width / W, b.height / H), cx = W / 2, cy = H / 2;
+  if (hand && zoom) ({ k, cx, cy } = zoom);
+  else if (c) { let x0 = W, x1 = 0, y0 = H, y1 = 0; for (let a = 0; a < 6.3; a += 0.3) { const [x, y] = apply(c.H, Math.cos(a) * 1.22, Math.sin(a) * 1.22); x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y); } k = Math.max(k, Math.min(b.width / (x1 - x0), (b.height - 60) / (y1 - y0), 4 * k)); cx = (x0 + x1) / 2; cy = (y0 + y1) / 2 - 24 / k; }
+  zoom = { k, cx, cy }; const v = cam.video.style, ox = b.width / 2 - cx * k, oy = b.height / 2 - cy * k; v.width = W * k + 'px'; v.height = H * k + 'px'; v.left = ox + 'px'; v.top = oy + 'px';
+  return { k, ox, oy, w: b.width, h: b.height };
+}
+function drawGrid() {
+  const g = $('.over'); if (!g || !cam.size[0]) return; const m = viewMap(); g.setAttribute('viewBox', `0 0 ${m.w} ${m.h}`);
+  const H = hand ? hand.H : cal?.H, rad = cal?.rad || BOARDS[db.board]; let s = '';
+  if (H) {
+    const at = (x, y) => { const [u, v] = apply(H, x, y); return [u * m.k + m.ox, v * m.k + m.oy]; }, path = (l) => 'M' + l.map((p) => p.map((v) => v.toFixed(1)).join(' ')).join('L');
+    const ring = (r) => { const l = []; for (let a = 0; a <= 360; a += 4) l.push(at(Math.sin(a / 57.2958) * r, Math.cos(a / 57.2958) * r)); return path(l); };
+    s += `<path class="g20" d="${path([[-9, rad.bo], [-9, 1], [0, 1], [9, 1], [9, rad.bo]].map(([a, r]) => at(Math.sin(a / 57.2958) * r, Math.cos(a / 57.2958) * r)))}Z"/>`;
+    for (const r of [rad.bi, rad.bo, rad.ti, rad.to, rad.di, 1]) s += `<path d="${ring(r)}"/>`;
+    for (let i = 0; i < 20; i++) { const a = (i * 18 + 9) / 57.2958; s += `<path d="${path([at(Math.sin(a) * rad.bo, Math.cos(a) * rad.bo), at(Math.sin(a), Math.cos(a))])}"/>`; }
+    const [tx, ty] = at(0, 1.13); s += `<text x="${tx}" y="${ty + 6}">20</text>`;
+  }
+  if (hand) hand.p.forEach(([x, y], i) => { s += `<g class="pt" data-p="${i}" transform="translate(${x * m.k + m.ox} ${y * m.k + m.oy})"><circle r="26" class="hit"/><circle r="13"/><path d="M-6 0H6M0-6V6"/><text y="-20">${[20, 6, 3, 11][i]}</text></g>`; });
+  g.innerHTML = s;
+}
+async function camOpen(then) {
+  nextAfterCam = then; camErr = null; cal = null; hand = null; misses = 0; go('camera');
+  try { await cam.start(); } catch (e) {
+    camErr = e.name === 'NotAllowedError' ? 'Kamera je zakázaná. Povol ji pro tuhle stránku v nastavení prohlížeče a zkus to znovu.' : e.name === 'NotFoundError' ? 'Tohle zařízení nemá kameru.' : e.name === 'NoCamera' ? e.message : 'Kameru teď používá jiná aplikace. Zavři ji a zkus to znovu.'; if (screen === 'camera') render(); return;
+  }
+  awake(true); if (screen !== 'camera') return; render(); await cam.lock(false); search();
+}
+async function search() {
+  const key = ++calKey;
+  while (calKey === key && screen === 'camera') {
+    if (!hand && !(cal?.fixed) && cam.live) {
+      const c = await cam.find(); if (calKey !== key || screen !== 'camera') return;
+      if (hand || cal?.fixed) continue;
+      const was = cal ? quality(cal).t : misses > 5, had = !!cal;
+      if (c.confidence > 0.5) { misses = 0; still = cal && moved(cal, c) < 0.02 ? still + 1 : 0; if (cal?.turn) { c.H = rotateH(c.H, cal.turn); c.turn = cal.turn; } cal = c; } else if (++misses > 2) cal = null;
+      if (had !== !!cal || (cal ? quality(cal).t : misses > 5) !== was) render(); else drawGrid();
+    }
+    await new Promise((r) => setTimeout(r, still > 3 ? 900 : 350));
+  }
+}
+const moved = (a, b) => { let m = 0; for (const [x, y] of [[0, 0.9], [0.9, 0], [0, -0.9], [-0.9, 0]]) { const p = apply(a.H, x, y), q = apply(b.H, x, y); m = Math.max(m, Math.hypot(p[0] - q[0], p[1] - q[1]) / a.W); } return m; };
+const QUAD = [[0, 1], [1, 0], [0, -1], [-1, 0]];
+function handOn() {
+  const [W, H] = cam.size, r = Math.min(W, H) * 0.36, p = cal ? QUAD.map(([x, y]) => apply(cal.H, x, y)) : QUAD.map(([x, y]) => [W / 2 + x * r, H / 2 - y * r]);
+  hand = { p, H: null }; hand.H = fromPoints(QUAD, p); render();
+}
+document.addEventListener('pointerdown', (e) => {
+  const g = e.target.closest?.('.pt'); if (!g || !hand) return; e.preventDefault(); const i = +g.dataset.p, m = viewMap(), b = $('.view').getBoundingClientRect(), [px, py] = hand.p[i], sx = e.clientX, sy = e.clientY;
+  const mv = (q) => { hand.p[i] = [px + (q.clientX - sx) / m.k, py + (q.clientY - sy) / m.k]; hand.H = fromPoints(QUAD, hand.p); drawGrid(); void b; };
+  const up = () => { removeEventListener('pointermove', mv); removeEventListener('pointerup', up); removeEventListener('pointercancel', up); };
+  addEventListener('pointermove', mv); addEventListener('pointerup', up); addEventListener('pointercancel', up);
+});
+async function handOk() {
+  const [W, H] = cam.size, r = await cam.refine(hand.H, cal?.rad || BOARDS[db.board]); // dotáhne body na skutečné hrany
+  cal = r?.confidence > 0.4 ? { ...r, W, Hh: H, fixed: true } : { H: hand.H, rad: { ...BOARDS[db.board] }, W, Hh: H, confidence: 0.5, fixed: true }; hand = null; render();
+}
+async function camOk() {
+  calKey++; const c = cal; toast('Zapamatuju si prázdný terč…', 4000);
+  await cam.arm(c, BOARDS[db.board].mm); note = null; caller.say(['ready']); const f = nextAfterCam; nextAfterCam = null; f?.();
+}
+
+/** Události z kamery během hry. */
+function onCam(e) {
+  if (e.type === 'lost' && screen === 'match') { toast('Kamera se vypnula. Zadávej ručně, nebo ji zapni v nabídce.', 6000); render(); return; }
+  if (screen !== 'match' || !S) return;
+  if (e.type === 'state') { camChip(); return; }
+  if (e.type === 'nosee') { toast('Nevidím terč. Zkontroluj telefon.', 6000); if (Date.now() - (cam.told || 0) > 25000) { cam.told = Date.now(); caller.say(['lost']); } camChip(); return; }
+  if (e.type === 'recovered') { toast('Telefon se pohnul, terč jsem našel znovu.'); return; }
+  if (e.type === 'dart') {
+    if (S.waiting || isBot(S.cur)) return;
+    throwDart(e.hit, { x: +e.board[0].toFixed(4), y: +e.board[1].toFixed(4), auto: 1, p: +e.p.toFixed(2), alt: e.p < 0.86 ? e.alt.slice(1, 3).filter((a) => a.p > 0.08).map((a) => label(a.d)) : [] });
+    try { snaps.set(M.log.length - 1, closeup(e)); if (snaps.size > 12) snaps.delete(snaps.keys().next().value); } catch { /* jen náhled */ }
+  }
+  if (e.type === 'empty' && !isBot(S.cur) && (S.turn.darts.length || S.legWin)) nextPlayer();
+}
+const camOn = () => cam.live && cam.state !== 'off';
+function camText() {
+  if (!M?.cam) return ''; if (!cam.live) return 'Kamera je vypnutá';
+  if (cam.state === 'moved') return 'Telefon se pohnul'; if (S.waiting && !S.over) return 'Vyndej šipky'; if (cam.state === 'hand') return 'Někdo je před terčem'; return 'Kamera sleduje terč';
+}
+function camChip() { const c = $('.camchip'); if (c) { c.lastElementChild.textContent = camText(); c.classList.toggle('off', !cam.live || cam.state === 'moved'); } }
+
+/* ---------- hra ---------- */
+const isBot = (i) => S.players[i].bot != null;
+function start() {
+  caller.unlock(); const s = setup(), G = GAMES[s.game];
+  const cfg = { game: s.game, o: optionsOf(s.game), players: roster().map((p) => ({ id: p.id, name: p.name, color: p.color, plain: p.plain, ...(p.bot != null ? { bot: p.bot } : {}) })), legs: G.legs ? s.legs : 1, sets: G.sets ? s.sets : 1, seed: 1 + (Date.now() % 1e6) };
+  const run = () => { M = newMatch(cfg); M.cam = cam.live && !!setup().cam; snaps = new Map(); enter(true); };
+  if (s.cam && !(cam.live && cam.cal)) camOpen(run); else if (s.cam) { cam.rebase().then(run); } else run();
+}
+function resume() { caller.unlock(); M = db.live; const run = () => { M.cam = cam.live; enter(false); }; if (M.cam && !cam.live) camOpen(run); else run(); }
+function enter(fresh) {
+  awake(true); update(false); if (fresh) speak([{ k: 'turn', p: S.cur }], ['start']); go('match');
+}
+const canName = () => !!caller.voice();
+function speak(says, pre = [], cut = false) { caller.say([...pre, ...script(S, says, db.voice, canName())], { cut }); }
+function update(talk = true) {
+  S = replay(M); S.game = M.cfg.game; db.live = S.over ? null : M; save();
+  if (talk) speak(S.says); clearTimeout(bot); clearTimeout(auto);
+  if (S.over) { record(M, S); auto = setTimeout(() => { if (S?.over && screen === 'match') go('result'); }, 1900); return; }
+  if (isBot(S.cur) && !S.legWin) bot = setTimeout(botStep, S.waiting ? 1500 : S.turn.darts.length ? 1150 : 1700);
+  else if (S.waiting && !camOn()) auto = setTimeout(nextPlayer, S.legWin ? 6000 : 2400);
+}
+function botStep() {
+  if (screen !== 'match' || S.over) { bot = setTimeout(botStep, 800); return; } if (S.waiting) return nextPlayer();
+  const t = throwAt(S.target || dart(20, 3), S.players[S.cur].bot); addDart(M, t.d, { x: +t.x.toFixed(4), y: +t.y.toFixed(4) }); update(); render();
+}
+function throwDart(d, extra = {}) { if (S.waiting || S.over) return; addDart(M, d, extra); mult = 1; update(); render(); navigator.vibrate?.(18); }
+function nextPlayer() { if (!S) return; if (S.over) { clearTimeout(auto); return go('result'); } next(M); update(); render(); }
+
+const marks = (n) => `<svg class="mk" viewBox="0 0 24 24" aria-label="${n} ze 3">${n > 0 ? '<path d="M6 18L18 6"/>' : ''}${n > 1 ? '<path d="M6 6l12 12"/>' : ''}${n > 2 ? '<circle cx="12" cy="12" r="10"/>' : ''}</svg>`;
+function cricket() {
+  const nums = GAMES.cricket.nums;
+  return `<table class="cricket"><thead><tr><th></th>${nums.map((n) => `<th class="${S.players.every((_, i) => S.L.p[i].m[n] === 3) ? 'dead' : ''}">${n === 25 ? 'B' : n}</th>`).join('')}<th>Body</th></tr></thead><tbody>${S.players.map((p, i) => `<tr class="${i === S.cur ? 'on' : ''}" ${fill(p)}><th>${esc(p.name)}</th>${nums.map((n) => `<td>${marks(S.L.p[i].m[n])}</td>`).join('')}<td class="pt">${S.view[i].main}</td></tr>`).join('')}</tbody></table>`;
+}
+const legsText = (p) => (M.cfg.sets > 1 ? `sety ${p.sets}, legy ${p.legs}` : M.cfg.legs > 1 ? `legy ${p.legs}` : '');
+function titleOf() { const o = M.cfg.o; return M.cfg.game === 'x01' ? `${o.start}, ${{ any: 'volné zavření', double: 'zavření doublem', master: 'master zavření' }[o.out]}` : GAMES[M.cfg.game].name; }
+
+function match() {
+  const i = S.legWin && S.legWin.length === 1 ? S.legWin[0] : S.cur, p = S.players[i], T = S.turn, st = p.stat, x01 = M.cfg.game === 'x01', isC = M.cfg.game === 'cricket', manual = !M.cam, V = S.view[i];
+  const slots = [0, 1, 2].map((k) => {
+    const e = T.darts[k]; if (!e) return `<button class="slot empty${k === T.darts.length && !S.waiting ? ' now' : ''}" data-a="pad" ${S.waiting ? 'disabled' : ''} aria-label="Zadat ${k + 1}. šipku"></button>`;
+    return `<button class="slot${e.alt?.length ? ' maybe' : ''}" data-a="edit" data-v="${e.log}" data-k="${k}" aria-label="${k + 1}. šipka ${label(e.d)}, opravit"><b>${label(e.d)}</b>${e.alt?.length ? `<i>nebo ${e.alt[0]}?</i>` : e.d.m > 1 && e.d.n && e.d.n !== 25 ? `<i>${value(e.d)}</i>` : ''}</button>`;
+  }).join('');
+  const g = M.cfg.game, sum = T.bust ? 0 : ['x01', 'countup', 'free', 'gotcha', 'finish'].includes(g) ? T.darts.reduce((s, e) => s + value(e.d), 0) : ['killer', 'clock'].includes(g) ? null : T.pts, others = S.players.map((q, k) => [q, k]).filter(([, k]) => k !== i);
+  const line = S.over ? 'Konec zápasu' : S.legWin ? 'Leg je tvůj' : T.bust ? 'Přehoz' : S.route ? S.route.map(label).join('  ') : g === 'killer' ? `${V.sub}${S.L.p[i].killer || !S.target ? '' : `  Tref ${label(S.target)}`}` : V.sub;
+  const head = S.route && !S.legWin ? '<span class="hint">Zavřeš</span>' : '';
+  return `<div class="flood" ${fill(p)}>
+    <header class="top"><button class="ib" data-a="menu" aria-label="Nabídka">${icon('more')}</button><span class="ttl">${esc(titleOf())}</span><span class="rnd">${plural(S.round, 'kolo', 'kolo', 'kolo').replace(/^(\d+) kolo$/, '$1. kolo')}</span></header>
+    <section class="now ${isC ? 'withtable' : ''}">
+      <div class="who"><h1>${esc(p.name)}</h1><span>${[legsText(p), st.darts ? (isC ? `značky na kolo ${num(mpr(st), 2)}` : x01 || ['countup', 'free'].includes(M.cfg.game) ? `průměr ${num(avg3(st))}` : '') : ''].filter(Boolean).join(', ')}</span></div>
+      ${isC ? cricket() : `<div class="score" data-fit><span>${esc(V.main)}</span></div>`}
+      <p class="line${T.bust ? ' bust' : ''}">${head}${esc(line)}</p>
+      <div class="slots">${slots}<div class="sum" aria-label="Součet kola"><b>${sum ?? ''}</b></div></div>
+    </section></div>
+    <aside class="side">
+      ${others.length && !isC ? `<ul class="others n${others.length}">${others.map(([q, k]) => `<li ${fill(q)} class="${S.L.p[k].lives === 0 || S.L.p[k].out ? 'dead' : ''}"><span class="nm">${esc(q.name)}<small>${esc([legsText(q), S.view[k].sub].filter(Boolean).join(', '))}</small></span><b>${esc(S.view[k].main)}</b></li>`).join('')}</ul>` : ''}
+      ${manual && !isBot(S.cur) && !S.waiting ? keypad() : ''}
+      ${M.cam ? `<p class="camchip${cam.live ? '' : ' off'}">${icon('cam')}<span>${camText()}</span></p>` : ''}
+      <nav class="acts"><button class="soft" data-a="undo" ${M.log.length ? '' : 'disabled'}>${icon('undo')}Zpět</button>${manual ? '' : `<button class="soft" data-a="pad" ${S.waiting || isBot(S.cur) ? 'disabled' : ''}>Zadat</button>`}<button class="go" data-a="next" ${isBot(S.cur) && !S.legWin ? 'disabled' : ''}>${S.over ? 'Výsledky' : S.legWin ? 'Další leg' : S.players.length > 1 ? 'Další hráč' : 'Další kolo'}</button></nav>
+    </aside>`;
+}
+const keypad = () => `<div class="pad"><div class="keys">${Array.from({ length: 20 }, (_, k) => k + 1).map((n) => `<button data-a="key" data-v="${n}" aria-label="${mult === 3 ? 'triple ' : mult === 2 ? 'double ' : ''}${n}">${mult === 3 ? 'T' : mult === 2 ? 'D' : ''}${n}</button>`).join('')}<button data-a="key" data-v="25">${mult === 2 ? 'Bull' : '25'}</button></div>
+  <div class="mods"><button data-a="mult" data-v="2" aria-pressed="${mult === 2}">Double</button><button data-a="mult" data-v="3" aria-pressed="${mult === 3}">Triple</button><button data-a="key" data-v="50">Bull</button><button data-a="key" data-v="0">Mimo</button></div></div>`;
+
+function padSheet(index = null, k = null) {
+  return () => {
+    const e = index !== null && S.turn.darts.find((x) => x.log === index), im = snaps.get(index);
+    return `<h2>${index === null ? 'Kam šipka padla?' : `${k + 1}. šipka: co opravdu padlo?`}</h2>
+      ${e?.alt?.length ? `<div class="chips alts">${[label(e.d), ...e.alt].map((l) => `<button data-a="fix" data-v="${l}" data-i="${index}">${l}</button>`).join('')}</div>` : ''}
+      ${im ? `<div class="shot"><img src="${im}" alt="Záběr zásahu"><p>Kroužek ukazuje, kam podle kamery dopadl hrot.</p></div>` : ''}
+      ${keypad()}<details class="tap"><summary>Ukázat na terči</summary>${boardSVG({ cls: 'pick' })}</details>`;
+  };
+}
+let editing = null;
+function entered(d) { mult = 1; if (editing !== null) { const i = editing; editing = null; editDart(M, i, d); sheet = null; update(false); render(); caller.say(['fixed'], { cut: true }); toast('Opraveno'); } else { sheet = null; throwDart(d); if (S.over) render(); } }
+
+const menu = () => `<h2>Nabídka</h2><div class="list">
+  <button data-a="mute">${icon(db.voice.on ? 'sound' : 'mute')}${db.voice.on ? 'Vypnout hlasatele' : 'Zapnout hlasatele'}</button>
+  <button data-a="recam">${icon('cam')}${M.cam && cam.live ? 'Zaměřit terč znovu' : 'Zapnout kameru'}</button>
+  ${M.cam ? `<button data-a="uncam">${icon('hand')}Zadávat ručně bez kamery</button>` : ''}
+  <button data-a="settings">${icon('gear')}Nastavení hlasu a terče</button>
+  ${M.cfg.game === 'free' ? `<button data-a="finish">${icon('stats')}Ukončit a zobrazit výsledky</button>` : ''}
+  <button data-a="quit">${icon('close')}Odejít ze hry</button></div><p class="about">Rozehraná hra zůstane uložená, můžeš se k ní vrátit.</p>`;
+
+/* ---------- výsledek ---------- */
+function result() {
+  const w = S.over?.win || [], P = S.players, x01 = M.cfg.game === 'x01', isC = M.cfg.game === 'cricket', one = w.length === 1 ? P[w[0]] : null, solo = P.length === 1;
+  const rows = [['Výsledek', (p, i) => (M.cfg.legs > 1 || M.cfg.sets > 1 ? (M.cfg.sets > 1 ? `${p.sets} setů` : plural(p.legs, 'leg', 'legy', 'legů')) : S.view[i].main)], ['Průměr na 3 šipky', (p) => num(avg3(p.stat))],
+    ...(x01 ? [['Prvních 9 šipek', (p) => num(first9(p.stat))], ['Nejlepší leg', (p) => (p.stat.bestLeg ? plural(p.stat.bestLeg, 'šipka', 'šipky', 'šipek') : '–')], ['Nejvyšší zavření', (p) => p.stat.best || '–'], ['Úspěšnost zavírání', (p) => (p.stat.tries ? `${Math.round(outPct(p.stat))} %` : '–')], ['100+ / 140+ / 180', (p) => `${p.stat.t100} / ${p.stat.t140} / ${p.stat.t180}`]] : []),
+    ...(isC ? [['Značky na kolo', (p) => num(mpr(p.stat), 2)]] : []), ['Nejlepší kolo', (p) => p.stat.high], ['Hozené šipky', (p) => p.stat.darts]];
+  return `<div class="flood win" ${fill(one || P[0])}><header class="top"><button class="ib" data-a="home" aria-label="Domů">${icon('close')}</button><span class="ttl">${esc(titleOf())}</span></header>
+    <div class="who"><span>${solo ? 'Hotovo' : one ? 'Vítěz' : w.length ? 'Remíza' : 'Bez vítěze'}</span><h1 class="score" data-fit><span>${esc(solo ? S.view[0].main || P[0].name : one ? one.name : w.map((i) => P[i].name).join(' a ') || 'Nikdo')}</span></h1></div></div>
+    <main class="scroll pad"><div class="tablewrap"><table class="stats"><thead><tr><th></th>${P.map((p) => `<th ${fill(p)}><i></i>${esc(p.name)}</th>`).join('')}</tr></thead><tbody>${rows.map(([n, f]) => `<tr><th>${n}</th>${P.map((p, i) => `<td>${esc(f(p, i))}</td>`).join('')}</tr>`).join('')}</tbody></table></div>
+    ${P.some((p) => p.stat.xy.length > 2) ? `<div class="maps">${P.filter((p) => p.stat.xy.length > 2).map((p) => `<figure>${boardSVG({ dots: p.stat.xy.map(([x, y]) => [x, y, color(p.color)]) })}<figcaption>${esc(p.name)}, ${plural(p.stat.xy.length, 'zásah', 'zásahy', 'zásahů')}</figcaption></figure>`).join('')}</div>` : ''}
+    <button class="link" data-a="reopen">Poslední šipka nesedí, vrátit se do hry</button></main>
+    <footer class="bar"><button class="soft" data-a="home">Jiná hra</button><button class="go" data-a="again">${solo ? 'Hrát znovu' : 'Odveta'}</button></footer>`;
+}
+function finishFree() { S.over = { win: [] }; record(M, S); db.live = null; save(); go('result'); }
+
+/* ---------- statistiky a nastavení ---------- */
+let who = null;
+function stats() {
+  const ppl = db.people.filter((p) => db.history.some((h) => h.players.some((q) => q.id === p.id && q.bot === null)));
+  const cur = ppl.find((p) => p.id === who) || ppl[0], t = cur && totals(cur.id);
+  const cell = (n, v) => `<div><dt>${n}</dt><dd>${v}</dd></div>`;
+  const spark = (a) => { if (a.length < 2) return ''; const l = a.slice(-30), hi = Math.max(...l) + 5, lo = Math.max(0, Math.min(...l) - 5), pt = l.map((v, i) => [6 + (i / (l.length - 1)) * 288, 74 - ((v - lo) / (hi - lo)) * 64]); return `<figure class="trend"><svg viewBox="0 0 300 84" role="img" aria-label="Vývoj průměru"><path d="M${pt.map((p) => p.map((v) => v.toFixed(1)).join(' ')).join('L')}"/><circle cx="${pt.at(-1)[0]}" cy="${pt.at(-1)[1]}" r="4.5"/></svg><figcaption>Průměr v posledních ${l.length} hrách X01: od ${num(Math.min(...l))} do ${num(Math.max(...l))}, naposledy ${num(l.at(-1))}</figcaption></figure>`; };
+  return `<header class="top"><button class="ib" data-a="back" aria-label="Zpět">${icon('back')}</button><h1>Statistiky</h1></header><main class="scroll pad">
+  ${!cur ? '<p class="big">Zatím tu nic není. Dohraj první hru a uvidíš průměry, nejlepší legy i mapu zásahů.</p><button class="go" data-a="home">Začít hrát</button>' : `
+  <div class="chips">${ppl.map((p) => `<button data-a="who" data-v="${p.id}" aria-pressed="${p.id === cur.id}" style="--f:${color(p.color)}">${esc(p.name)}</button>`).join('')}</div>
+  <dl class="kpi">${cell('Průměr', num(t.avg))}${cell('Prvních 9', num(t.f9))}${cell('Hry', t.games)}${cell('Výhry', t.wins)}${cell('Nejlepší leg', t.bestLeg ? t.bestLeg + ' š.' : '–')}${cell('Zavření', t.best || '–')}${cell('Zavírání', t.tries ? Math.round(t.out) + ' %' : '–')}${cell('180', t.t180)}${cell('140+', t.t140)}</dl>
+  ${spark(t.trend)}
+  ${t.xy.length > 2 ? `<figure class="maps one">${boardSVG({ dots: t.xy.map(([x, y]) => [x, y, color(cur.color)]) })}<figcaption>Posledních ${plural(t.xy.length, 'zásah', 'zásahy', 'zásahů')} zapsaných kamerou</figcaption></figure>` : ''}
+  <h2>Poslední hry</h2><ul class="hist">${db.history.slice(-25).reverse().map((h) => `<li><b>${esc(gameTitle(h.game, h.o))}</b><span>${h.players.map((p) => `${esc(p.name)} ${esc(p.main)}${p.win && h.players.length > 1 ? ' (výhra)' : ''}`).join(', ')}</span><time>${new Date(h.at).toLocaleDateString('cs-CZ', { day: 'numeric', month: 'numeric' })}</time></li>`).join('')}</ul>`}</main>`;
+}
+function settings() {
+  const v = db.voice, sw = (k, t, d) => `<label class="switch"><span><b>${t}</b><small>${d}</small></span><input type="checkbox" data-c="${k}" ${v[k] ? 'checked' : ''}></label>`;
+  return `<header class="top"><button class="ib" data-a="back" aria-label="Zpět">${icon('back')}</button><h1>Nastavení</h1></header><main class="scroll pad">
+  <section><h2>Hlasatel</h2>${sw('on', 'Hlásit nahlas', 'Český hlasatel, nahraný předem. Funguje i bez internetu.')}
+    <div class="opt"><span class="lab">Co hlásit</span>${seg('darts', [['each', 'Každou šipku i součet'], ['sum', 'Jen součet kola']], v.darts, 'wide')}</div>
+    ${sw('left', 'Zbývající body', 'Než hráč hází, řekne, kolik mu chybí (od 170 níž).')}${sw('names', 'Jména hráčů', canName() ? 'Jména čte hlas telefonu.' : 'Telefon nemá český hlas, místo jména řekne „Hráč jedna“.')}${sw('cheer', 'Pochválit stovku a víc', 'Paráda od 100, fantazie od 140.')}
+    <label class="field">Hlasitost<input type="range" min="0.2" max="1" step="0.1" value="${v.volume}" data-c="volume"></label><button class="soft wide" data-a="test">${icon('sound')}Vyzkoušet hlas</button></section>
+  <section><h2>Terč</h2><div class="levels">${Object.entries(BOARDS).map(([k, b]) => `<button data-a="board" data-v="${k}" aria-pressed="${db.board === k}"><b>${b.name}</b></button>`).join('')}</div></section>
+  <section><h2>Kam s telefonem</h2><ol class="how"><li>Postav telefon na stativ nebo polici 0,7 až 1,2 m od terče, stranou od letu šipek.</li><li>Zadní kamera míří na terč šikmo, asi 25 až 50° od přímého pohledu. Zepředu šipka zakryje místo, kam dopadla.</li><li>V obraze musí být celý terč i s čísly.</li><li>Rozsviť na terč co nejrovnoměrněji. Nejlíp se poznají světlé nebo barevné hroty.</li><li>Po třetí šipce vyndej všechny šipky, hra sama přejde na dalšího hráče.</li></ol></section>
+  <section><h2>Data</h2><p class="about">Obraz z kamery se zpracuje v telefonu a nikam se neposílá. Hráči a výsledky zůstávají jen v tomhle zařízení.</p><button class="soft wide" data-a="wipe">Smazat historii her</button></section></main>`;
+}
+const SCREENS = { home, camera, match, result, stats, settings };
+
+/* ---------- ovládání ---------- */
+const leaveCam = () => { calKey++; hand = null; cal = null; };
+const A = {
+  x01: (v) => { setup().game = 'x01'; setup().o.x01 = { ...setup().o.x01, start: +v }; save(); render(); },
+  game: (v) => { setup().game = v; save(); render(); }, more: () => { more = !more; render(); },
+  legs: (v) => { setup().legs = +v; save(); render(); }, sets: (v) => { setup().sets = +v; save(); render(); }, cam: (v) => { setup().cam = v === '1'; save(); render(); },
+  start, resume, stats: () => go('stats'), settings: () => go('settings'), back: () => history.back(), home: () => { clearTimeout(bot); clearTimeout(auto); go('home'); },
+  add: () => { const p = db.people.find((q) => q.plain && !setup().players.some((x) => x.id === q.id)) || Object.assign(addPerson(`Hráč ${setup().players.length + 1}`), { plain: true }); p.name = p.plain ? `Hráč ${setup().players.length + 1}` : p.name; setup().players.push({ id: p.id }); save(); openSheet(playerSheet(setup().players.length - 1)); },
+  'add-bot': () => { setup().players.push({ bot: 2 }); save(); openSheet(playerSheet(setup().players.length - 1)); },
+  player: (v) => openSheet(playerSheet(+v)), drop: (v) => { setup().players.splice(+v, 1); save(); render(); },
+  level: (v, b) => { setup().players[+b.dataset.i].bot = +v; save(); openSheet(playerSheet(+b.dataset.i)); },
+  swap: (v, b) => { setup().players[+b.dataset.i] = { id: +v }; save(); closeSheet(); },
+  flight: (v, b) => { const p = person(setup().players[+b.dataset.i].id), n = $('#nm')?.value; p.color = +v; save(); openSheet(playerSheet(+b.dataset.i)); if (n) $('#nm').value = n; },
+  name: (_, b) => { const s = setup().players[+b.dataset.i], p = person(s.id), n = $('#nm').value.trim(); if (n && n !== p.name) { const same = db.people.find((q) => q.id !== p.id && q.name.toLowerCase() === n.toLowerCase() && !setup().players.some((x) => x.id === q.id)); if (same) s.id = same.id; else if (p.plain || !db.history.some((h) => h.players.some((q) => q.id === p.id))) { p.name = n; delete p.plain; } else { p.name = n; } } save(); closeSheet(); },
+  'sheet-close': () => { editing = null; mult = 1; closeSheet(); },
+  'cam-back': () => { leaveCam(); cam.stop(); history.back(); }, 'cam-retry': () => camOpen(nextAfterCam), 'cam-skip': () => { leaveCam(); cam.stop(); setup().cam = false; save(); const f = nextAfterCam; nextAfterCam = null; f?.(); },
+  'cam-ok': camOk, 'hand-on': handOn, 'hand-off': () => { hand = null; render(); }, 'hand-ok': handOk,
+  turn: (v) => { if (!cal) return; cal = { ...cal, H: rotateH(cal.H, +v), turn: (cal.turn || 0) + +v }; drawGrid(); },
+  menu: () => openSheet(menu), mute: () => { db.voice.on = !db.voice.on; if (!db.voice.on) caller.stop(); save(); closeSheet(); toast(db.voice.on ? 'Hlasatel zapnutý' : 'Hlasatel vypnutý'); },
+  recam: () => { sheet = null; cam.stop(); camOpen(() => { M.cam = true; update(false); go('match'); }); }, uncam: () => { cam.stop(); M.cam = false; sheet = null; update(false); render(); },
+  quit: () => { clearTimeout(bot); clearTimeout(auto); caller.stop(); cam.stop(); awake(false); go('home'); }, finish: finishFree,
+  undo: () => { undo(M); caller.stop(); update(false); caller.say(['undo'], { cut: true }); render(); }, next: () => nextPlayer(),
+  pad: () => { editing = null; mult = 1; if (M.cam) openSheet(padSheet()); }, edit: (v, b) => { editing = +v; mult = 1; openSheet(padSheet(+v, +b.dataset.k)); },
+  fix: (v, b) => { editing = +b.dataset.i; entered(parseLabel(v)); }, mult: (v) => { mult = mult === +v ? 1 : +v; render(); },
+  key: (v) => { const n = +v; entered(n === 0 ? dart(0, 0) : n === 50 ? dart(25, 2) : n === 25 ? dart(25, mult === 2 ? 2 : 1) : dart(n, mult)); },
+  again: () => { const c = M.cfg; M = newMatch({ ...c, players: c.players.length > 1 ? [...c.players.slice(1), c.players[0]] : c.players, seed: 1 + (Date.now() % 1e6) }); M.cam = cam.live && setup().cam; snaps = new Map(); enter(true); },
+  reopen: () => { unrecord(M); undo(M); update(false); go('match'); },
+  who: (v) => { who = +v; render(); }, darts: (v) => { db.voice.darts = v; save(); render(); }, board: (v) => { db.board = v; save(); render(); },
+  test: () => { caller.unlock(); caller.stop(); caller.say(['t20', 'n20', 'd20', 'n100', 'nice', ...(canName() ? [{ text: roster()[0]?.name || 'Hráč 1' }] : ['p1']), 'left', 'n40']); },
+  wipe: () => openSheet(() => `<h2>Smazat historii?</h2><p class="about">Zmizí ${plural(db.history.length, 'hra', 'hry', 'her')} i statistiky všech hráčů. Nejde to vrátit.</p><button class="go" data-a="wipe-yes">Smazat historii</button><button class="soft wide" data-a="sheet-close">Nechat</button>`),
+  'wipe-yes': () => { db.history = []; save(); closeSheet(); toast('Historie je smazaná'); },
+};
+const parseLabel = (s) => (s === 'BULL' ? dart(25, 2) : s === '25' ? dart(25, 1) : s === '0' ? dart(0, 0) : s[0] === 'T' ? dart(+s.slice(1), 3) : s[0] === 'D' ? dart(+s.slice(1), 2) : dart(+s, 1));
+
+document.addEventListener('click', (e) => {
+  const b = e.target.closest('[data-a]'); if (b) { if (b.disabled) return; const [a, x] = b.dataset.a.split(':'); if (a === 'opt') { const G = GAMES[setup().game], o = G.options.find((q) => q.id === x), v = o.values.find((q) => String(q[0]) === b.dataset.v)[0]; setup().o[setup().game] = { ...setup().o[setup().game], [x]: v }; save(); render(); } else A[a]?.(b.dataset.v, b); return; }
+  const s = e.target.closest('svg.pick'); if (s) { const r = s.getBoundingClientRect(), k = 248 / r.width, x = ((e.clientX - r.left) * k - 124) / 100, y = -((e.clientY - r.top) * k - 124) / 100; entered(hitAt(x, y, BOARDS.soft155)); }
+});
+document.addEventListener('change', (e) => { const k = e.target.dataset?.c; if (!k) return; db.voice[k] = e.target.type === 'checkbox' ? e.target.checked : +e.target.value; if (k === 'on' && !db.voice.on) caller.stop(); save(); });
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && sheet) A['sheet-close'](); if (e.key === 'Enter' && e.target.id === 'nm') $('[data-a="name"]')?.click(); });
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') { if (screen === 'match' || screen === 'camera') awake(true); caller.ctx?.resume?.(); } else save(true); });
+let rz = 0; addEventListener('resize', () => { cancelAnimationFrame(rz); rz = requestAnimationFrame(() => { fit(root); if (screen === 'camera') drawGrid(); }); });
+addEventListener('popstate', () => {
+  const to = history.state?.s || 'home'; if (sheet) { sheet = null; history.pushState({ s: screen }, ''); render(); return; }
+  if (screen === 'match' && to !== 'settings') { clearTimeout(bot); clearTimeout(auto); caller.stop(); }
+  if (screen === 'camera') { leaveCam(); if (to !== 'match') cam.stop(); }
+  screen = to === 'camera' || (to === 'match' && (!M || !S || S.over)) || (to === 'result' && !S?.over) ? 'home' : to; if (screen === 'match') update(false); render();
+});
+window.speechSynthesis?.addEventListener?.('voiceschanged', () => {});
+history.replaceState({ s: 'home' }, ''); render(); document.fonts?.ready.then(() => fit(root));
+if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js');
+window.sipkomat = { cam, caller, get state() { return S; }, get match() { return M; } }; // pro testy
