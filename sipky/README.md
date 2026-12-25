@@ -7,7 +7,7 @@ Hráči a statistiky zůstávají v telefonu.
 ## Jak se to používá
 
 1. Terč dobře osvětlit ze dvou stran, aby šipky neházely jeden ostrý stín.
-2. Telefon postavit napevno vedle terče, 0,7–1,2 m daleko a 25–50° ze strany. V záběru musí být celý terč i s čísly.
+2. Telefon postavit napevno vedle terče, 0,7–1,2 m daleko a 25–45° ze strany (úhel ukazuje zaměřování). V záběru musí být celý terč i s čísly.
 3. Vybrat hru a hráče, zapnout kameru a zkontrolovat, že obrys sedí a dvacítka je nahoře.
 4. Napoprvé proběhne učení: třikrát po třech šipkách, aplikace řekne, co vidí, a hráč čísla potvrdí nebo opraví.
    Jde přeskočit a kdykoli zopakovat z úvodní obrazovky.
@@ -20,6 +20,19 @@ neohlásí sama, vždycky se zeptá a nabídne nejbližší pole.
 Potvrzené a opravené hody ji učí dál: z nich si počítá délku a sklon šipek každého hráče. Posledních 60 hodů se
 ukládá i se záběrem před a po. V Nastavení je jde tlačítkem „Poslat ukázky z terče“ poslat jako jeden soubor,
 podle kterého se dá rozpoznávání doladit na skutečném terči (`tools/samples.mjs`).
+
+## Jak přesně čte
+
+Měřeno jen na simulaci: 36 vykreslených scén, na kterých se síť neučila, každá v devíti podmínkách (doostření, otřes, stín hráče,
+displej, LED kruh, blikající světlo, pohnutý terč, starší šipky zhoupnuté dopadem), dohromady 972 šipek.
+
+| Telefon ze strany | šipek | první číslo správně | zapsáno špatně bez otázky | nepřečteno |
+| --- | --- | --- | --- | --- |
+| 25–45° | 486 | 90 % | 0 % | 1 % |
+| pod 25° | 243 | 78 % | 5 % | 7 % |
+| 45° a víc | 243 | 77 % | 3 % | 3 % |
+
+Zbytek jsou šipky, na které se aplikace zeptá. Naučený sklon šipek hráče v simulaci přesnost měřitelně nezvedl.
 
 ## Hry
 

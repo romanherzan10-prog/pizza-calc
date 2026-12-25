@@ -199,8 +199,8 @@ function quality(c) {
   if (c.light !== undefined && c.light < 34) return { ok: false, t: 'Je málo světla. Rozsviť lampu nad terčem.' };
   if (px < 420) return { ok: false, t: 'Terč je v obraze malý. Dej telefon blíž.' };
   if (clip) return { ok: false, t: 'Terč je uříznutý. Posuň telefon, ať kolem něj zbude místo.' };
-  if (v.tilt < 15) return { ok: false, t: 'Telefon je moc zepředu. Posuň ho víc na stranu, ať šipka nezakryje svůj hrot.' };
-  if (v.tilt > 60) return { ok: false, t: 'Telefon je moc z boku. Posuň ho víc před terč.' };
+  if (v.tilt < 24) return { ok: false, t: `Telefon je moc zepředu (${Math.round(v.tilt)}°) a šipka by zakryla svůj hrot. Posuň ho víc na stranu, nejlíp mezi 25° a 45°.` }; // měřeno na simulaci: mimo 25–45° roste počet omylů
+  if (v.tilt > 47) return { ok: false, t: `Telefon je moc z boku (${Math.round(v.tilt)}°). Posuň ho víc před terč, nejlíp mezi 25° a 45°.` };
   return { ok: true, t: `Terč mám, úhel ${Math.round(v.tilt)}° je dobrý. Zkontroluj, že 20 sedí nahoře.` };
 }
 /** Převod souřadnic videa na plochu náhledu. Nalezený terč se přiblíží, ať jde mřížka zkontrolovat. */
