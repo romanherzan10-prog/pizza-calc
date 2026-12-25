@@ -266,11 +266,11 @@ export function compare(view, ref, cur0, { net = null, quick = false, gate = nul
   }
   if (pts.length < 110 * s * s) return { kind: 'none', ...base };
   if (quick) return { kind: 'dart', ...base, pts };
-  if (gate?.(pts)) return { kind: 'gone', ...base, pts };
+  const seen = eye ? glance(eye, view, ref, cur, D, empty && empty !== ref ? equalize(ref, empty) : empty) : null;
+  if (gate?.(pts) && !(seen?.none < 0.1 && seen.peaks[0]?.p > 0.6)) return { kind: 'gone', ...base, pts };
   // hledání osy bere všechny větší kusy, ne jen hlavní skupinu
   const M = new Uint8Array(n); for (const c of comps) if (c.p.length > 7 * s * s && (c.q > 4 * s * s || c.used)) for (const i of c.p) M[i] = 1; // kusy úplně mimo terč se nepočítají
-  const seen = eye ? glance(eye, view, ref, cur, D, empty && empty !== ref ? equalize(ref, empty) : empty) : null;
-  const fit = traceDart(view, ref, cur, D, sh, M, pts, net, known, empty, seen); if (fit) fit.none = seen?.none ?? 0;
+  const fit = traceDart(view, ref, cur, D, sh, M, pts, net, known, empty, seen); if (fit && seen) { fit.agree = seen.near(...fit.board); fit.none = seen.none; fit.firm = seen.none < 0.15 && fit.agree > 0.5; } // obě sítě se shodnou na stejném místě
   let size = 0; for (const [x, y] of pts) size += Z[y * w + x] === 2 ? 1 : 0.15; // displej vedle terče do velikosti šipky nepatří
   return fit ? { kind: 'dart', ...base, ...fit, pts, size: size / (s * s) } : { kind: 'none', ...base };
 }
@@ -311,6 +311,9 @@ export function axes(view, D, M, max = 7) {
 /** Váhy výběru osy: jistota sítě, odklon od kolmice, vysvětlená změna, délka, letka na konci, příliš krátká, rozptyl, pohled přes celý terč. */
 export const WEIGHTS = [1, -3, 3, 1.4, 0.6, -1, -0.7, 1];
 
+/** Jak moc druhá síť mluví i do polohy hrotu podél osy. */
+const SEE = 1;
+
 /** Vybere osu a konec hrotu. Rozhoduje síť, směr kolmice k terči a kolik změny šipka vysvětlí. */
 function traceDart(view, ref, cur, D, sh, M, group, net, known = [], empty = null, seen = null) {
   const { w } = view, all = []; let mass = 0;
@@ -330,7 +333,7 @@ function traceDart(view, ref, cur, D, sh, M, group, net, known = [], empty = nul
     // hrubá kontrola směru: osa, která neodpovídá kolmici k terči, síť vůbec nepotřebuje
     { const X = ax.x + ax.dx * (end - nominal), Y = ax.y + ax.dy * (end - nominal), [a, b] = apply(view.inv, X, Y), N = tail(a, b); if (Math.hypot(ax.x + ax.dx * end - N[0], ax.y + ax.dy * end - N[1]) > 0.95 * lz * view.mm * s) return null; }
     let r = null, k = s;
-    if (net) { k = localScale(view, ax.x + ax.dx * (end - 0.9 * nominal), ax.y + ax.dy * (end - 0.9 * nominal)); const views = []; for (const u of fine ? [0, 0.9, -0.9] : [0]) { const x = strip(view, u ? { ...ax, x: ax.x - ax.dy * u * k, y: ax.y + ax.dx * u * k } : ax, end, k, nominal, ref, cur, D, sh); views.push(x); if (fine) views.push(mirror(x)); } r = locate(net, views, { len: nominal / k, sd: sdLen }); }
+    if (net) { k = localScale(view, ax.x + ax.dx * (end - 0.9 * nominal), ax.y + ax.dy * (end - 0.9 * nominal)); const views = []; for (const u of fine ? [0, 0.9, -0.9] : [0]) { const x = strip(view, u ? { ...ax, x: ax.x - ax.dy * u * k, y: ax.y + ax.dx * u * k } : ax, end, k, nominal, ref, cur, D, sh); views.push(x); if (fine) views.push(mirror(x)); } r = locate(net, views, { len: nominal / k, sd: sdLen, see: seen && ((t) => { const a = end - t * k, [x, y] = apply(view.inv, ax.x + ax.dx * a, ax.y + ax.dy * a); return SEE * Math.log(seen.near(x, y, 1.6) + 0.01); }) }); }
     else { let q = 230 + Math.round(end / s), gap = 0, lo = q; for (; q > 0 && gap < 12; q--) if (bins[q] > thr) { lo = q; gap = 0; } else gap++; r = { t: end / s - (lo - 230), p: 0.4, sd: 5 }; }
     s = k; const tip = end - r.t * s, X = ax.x + ax.dx * tip, Y = ax.y + ax.dy * tip, [px, py] = apply(view.inv, X, Y); if (Math.hypot(px, py) > 1.5) return null;
     // odchylka od kolmice (rad) a podíl vysvětlené změny
@@ -364,9 +367,9 @@ function traceDart(view, ref, cur, D, sh, M, group, net, known = [], empty = nul
       if (t < 0.03 || t > 1.02) return false; if (t < 0.72) return u < (t < 0.17 ? 1.5 : t < 0.5 ? 4.6 : 3.4); if (u > 19) return false;
       const i = Math.max(0, Math.min(view.h - 1, Math.round(y))) * w + Math.max(0, Math.min(w - 1, Math.round(x))); let d = 0; for (let q = 0; q < 3; q++) d = Math.max(d, Math.abs(ref.c[q][i] - empty.c[q][i])); return d > 16;
     });
-    for (let t = 0; t < 16 * s; t += 0.5 * s) if (covered(o.tip[0] - dx * t, o.tip[1] - dy * t)) { last = t; if (gap < 0) gap = t / s; } else if (t > last + (gap < 0 ? 5 : 3) * s) break;
-    if (last < 1.5 * s) return null; const q = 0.8 * last + 1.2 * s, tip = [o.tip[0] - dx * q, o.tip[1] - dy * q], board = apply(view.inv, ...tip); if (Math.hypot(...board) > 1.02) return null;
-    return { ...o, share: gap < 2 ? 0.5 : 0.35, tip, board, sd: Math.max(o.sd, (0.3 * last) / s), hit: hitAt(board[0], board[1], view.rad) };
+    for (let t = 0; t < 50 * s; t += 0.5 * s) if (covered(o.tip[0] - dx * t, o.tip[1] - dy * t)) { last = t; if (gap < 0) gap = t / s; } else if (t > last + (gap < 0 ? 5 : 3) * s) break;
+    if (last < 1.5 * s) return null; const lack = Math.max(0, 0.95 / o.len - 1) * o.lenmm * s, q = lack > 3 * s ? Math.min(last + 1.5 * s, lack) : Math.min(16 * s, 0.8 * last + 1.2 * s), tip = [o.tip[0] - dx * q, o.tip[1] - dy * q], board = apply(view.inv, ...tip); if (Math.hypot(...board) > 1.02) return null;
+    return { ...o, share: gap > 2 ? 0.35 : lack > 12 * s ? 0.65 : 0.5, tip, board, sd: Math.max(o.sd, (0.3 * q) / s), hit: hitAt(board[0], board[1], view.rad) };
   };
   // osa zpřesněná jen podle tenké části mezi hrotem a letkou (medián směrnic odolá překryvům)
   const refineAxis = (o) => {
@@ -380,15 +383,18 @@ function traceDart(view, ref, cur, D, sh, M, group, net, known = [], empty = nul
   const list = [];
   for (const c of cand) for (const sign of c.hint ? [1] : [1, -1]) { const o = test({ x: c.x, y: c.y, dx: c.dx * sign, dy: c.dy * sign }); if (o) list.push(o); }
   // nejlepší tři osy se zpřesní a posoudí důkladněji (víc pohledů na síť)
-  list.sort((a, b) => b.score - a.score); const top = [];
-  for (const c of list.slice(0, 3)) { const r = refineAxis(c), a = test(c.ax, true), b = r && test(r, true), o = b && b.score > a.score - 1 ? b : a; if (o) top.push(o); }
+  list.sort((a, b) => b.score - a.score);
+  const near = (a, b, mm) => Math.hypot(a.tip[0] - b.tip[0], a.tip[1] - b.tip[1]) < mm * a.s, picks = []; // nejvýš dvě osy ke stejnému hrotu, ať se do výběru vejdou i jiné možnosti
+  for (const c of list) { if (picks.length > 3 || c.score < list[0].score - 5) break; if (picks.filter((o) => near(o, c, 6)).length < 2) picks.push(c); }
+  let top = []; for (const c of picks) { const r = refineAxis(c), b = r && test(r, true), o = b && b.score > c.score - 1 ? b : test(c.ax, true); if (o) top.push(o); }
   if (!top.length) return null;
-  top.sort((a, b) => b.score - a.score);
+  top.sort((a, b) => b.score - a.score); top = top.filter((o, k) => !top.slice(0, k).some((q) => near(q, o, 5)));
   const best = top[0], sum = top.reduce((a, o) => a + Math.exp(o.score - best.score), 0);
   // když vyjde víc možných šipek, nese výsledek i ty ostatní s jejich pravděpodobností
-  const behind = hidden(best);
-  best.w = 1 / sum; best.rivals = top.slice(1).map(({ rivals, ...o }) => ({ ...o, w: Math.exp(o.score - best.score) / sum }));
-  if (behind) { const w = best.w; best.w = w * (1 - behind.share); best.rivals.push({ ...behind, w: w * behind.share }); }
-  return best;
+  const poss = top.map((o) => ({ ...o, w: Math.exp(o.score - best.score) / sum }));
+  const add = (o, w) => { for (const q of poss) q.w *= 1 - w; poss.push({ ...o, w }); };
+  for (const k of seen?.peaks || []) if (k.p > 0.1 && Math.hypot(...k.at) < 1.05) { const o = { ...best, tip: apply(view.H, ...k.at), board: k.at, sd: 5, hit: hitAt(k.at[0], k.at[1], view.rad) }; const have = poss.reduce((a, q) => a + (near(q, o, 9) ? q.w : 0), 0); if (have < 0.6 * k.p) add(o, 0.6 * k.p - have); } // místo, které vidí jen druhá síť
+  const behind = hidden(best); if (behind) add(behind, poss[0].w * behind.share);
+  poss.sort((a, b) => b.w - a.w); return { ...poss[0], rivals: poss.slice(1) };
 }
 export { likely };

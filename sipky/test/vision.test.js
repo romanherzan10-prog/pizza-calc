@@ -6,6 +6,7 @@ import { BOARDS, ORDER, hitAt, same } from '../js/board.js';
 import { findBoard, rotateH } from '../js/calibrate.js';
 import { apply, fromPoints, inverse, pose, project } from '../js/homography.js';
 import { unpack } from '../js/tipnet.js';
+import { unpackBoard } from '../js/boardnet.js';
 import { Tracker, roiFor } from '../js/tracker.js';
 
 const W = 960, H = 720, rad = BOARDS.soft155, mm = rad.mm;
@@ -66,4 +67,13 @@ test('doostření, posunutý terč a blikající displej šipku neschovají', ()
   const D = [[0.02, 0.59, [220, 40, 40]], [-0.5, -0.2, [40, 80, 220]]], lamp = (x, y) => (y < 40 && x > 380 && x < 520 ? [255, 60, 40] : null); // displej nad terčem se rozsvítí
   const moves = [[1.004, 1.5, -1], [0.997, -1.2, 0.8]];
   for (let k = 1; k <= 2; k++) { const f = () => cut(shift(scene(D.slice(0, k), k === 1 ? lamp : null), ...moves[k - 1]), r), e = t.look([f(), f()]); assert.equal(e.type, 'dart', `šipka ${k}: ${e.type}`); const [x, y] = D[k - 1]; assert.ok(Math.hypot(e.board[0] - x, e.board[1] - y) < 0.05, `šipka ${k} mimo o ${(Math.hypot(e.board[0] - x, e.board[1] - y) * mm).toFixed(1)} mm`); }
+});
+test('ruka před terčem není šipka a obě sítě se na šipce shodnou', () => {
+  const read = (f) => JSON.parse(fs.readFileSync(new URL(`../js/${f}`, import.meta.url))), t = new Tracker(unpack(read('tipnet.json'))), r = roiFor(cal.H, cal.rad, mm, W, H, { pxmm: 9 }); t.eye = unpackBoard(read('boardnet.json'));
+  t.setView({ H: r.H, rad: cal.rad, mm, w: r.ow, h: r.oh, cx: r.cx, cy: r.cy, f: r.f }); t.rebase([cut(empty, r), cut(scene(), r)]);
+  const look = (...a) => t.look([scene(...a), scene(...a)].map((d) => cut(d, r))), D = [[0.02, 0.59, [220, 40, 40]], [-0.5, -0.2, [40, 80, 220]]];
+  const arm = (x, y) => { const u = Math.abs(y - 300 - (x - 560) * 0.3), v = x - 560; return v > -30 && u < (v < 0 ? 46 * Math.sqrt(1 - (v / 30) ** 2) : v < 110 ? 46 : 34) ? [205 - u, 150 - u, 125 - u] : null; }; // předloktí a dlaň přes pravou půlku terče
+  assert.equal(look([], arm).type, 'hand');
+  for (let k = 1; k <= 2; k++) { const e = look(D.slice(0, k)); assert.equal(e.type, 'dart', `šipka ${k}: ${e.type}`); assert.ok(Math.hypot(e.board[0] - D[k - 1][0], e.board[1] - D[k - 1][1]) < 0.05); }
+  assert.equal(look(D, arm).type, 'hand'); assert.equal(look([D[1]]).type, 'out'); assert.equal(look().type, 'empty');
 });

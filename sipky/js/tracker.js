@@ -67,13 +67,14 @@ export class Tracker {
     if (o.kind === 'none') { this.ref = cur; if (!this.n) this.empty = cur; return { type: 'none', shift: o.shift }; }
     if (o.kind === 'big' && o.moved === true) return { type: 'moved' };
     const mm2 = o.size || 0, wide = mm2 / Math.max(20, o.lenmm);
-    const odd = o.kind === 'dart' && (mm2 > 5200 || (wide > 34 && mm2 > 2600) || o.len < 0.3 || o.len > 2.4);
+    const arm = o.kind === 'dart' && o.score < -1.8 && o.pts.length > 2700 * v.pxmm ** 2; // velká změna, kterou žádná šipka nevysvětlí
+    const odd = arm || o.kind === 'dart' && !(o.firm && mm2 < 12000) && (mm2 > 5200 || (wide > 34 && mm2 > 2600) || o.len < 0.3 || o.len > 2.4);
     // srovnání s prázdným terčem je drahé, dělá se jen když to nevypadá na novou šipku
     if (this.n && (o.kind !== 'dart' || odd)) {
       if (compare(v, this.empty, cur, { aligned: true, quick: true }).kind === 'none') { this.ref = this.empty = cur; const n = this.n; this.n = 0; this.known = []; return { type: 'empty', n }; }
       if (o.kind === 'gone') { this.ref = cur; this.n = Math.max(1, this.n - 1); this.pulled(o.pts); return { type: 'out' }; }
     }
-    if (o.kind === 'big' || odd) { this.last = cur; return { type: 'hand', odd, big: o.kind === 'big' }; }
+    if (o.kind === 'big' || odd) { this.last = cur; return { type: 'hand', odd, big: arm || o.kind === 'big' }; }
     const alt = alternatives(v, o); this.ref = cur; this.n++; this.known.push({ tip: o.tip, end: o.end, axis: o.axis });
     return doubtMiss({ type: 'dart', hit: alt[0].d, raw: o.hit, p: alt[0].p, alt, board: o.board, tip: o.tip, end: o.end, len: o.len, sd: o.sd,
       cands: [o, ...(o.rivals || [])].map((c) => ({ d: hitAt(c.board[0], c.board[1], v.rad), w: +(c.w ?? 1).toFixed(3), s: sample(v.P, c.board, c.end) })) }, v.rad);

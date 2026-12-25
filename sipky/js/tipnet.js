@@ -32,13 +32,14 @@ export function strip(view, ax, end, s, nominal, ref, cur, D, sh) {
 export function run(net, x) {
   let a = x, n = F;
   for (const L of net.layers) {
-    const o = new Float32Array(T * L.out), half = (L.k - 1) / 2;
+    const o = new Float32Array(T * L.out), half = (L.k - 1) / 2, w = L.w;
     for (let t = 0; t < T; t++) for (let c = 0; c < L.out; c++) {
       let s = L.b[c];
       for (let k = 0; k < L.k; k++) {
         const p = t + (k - half) * L.dil; if (p < 0 || p >= T) continue;
         const base = p * n, wb = (c * L.k + k) * n;
-        for (let i = 0; i < n; i++) s += L.w[wb + i] * a[base + i];
+        let i = 0; for (; i + 3 < n; i += 4) s += w[wb + i] * a[base + i] + w[wb + i + 1] * a[base + i + 1] + w[wb + i + 2] * a[base + i + 2] + w[wb + i + 3] * a[base + i + 3];
+        for (; i < n; i++) s += w[wb + i] * a[base + i];
       }
       if (!L.last) s = s > 0 ? s : 0.1 * s;
       o[t * L.out + c] = s + (L.skip ? a[t * n + c] : 0);
@@ -55,10 +56,11 @@ export function mirror(x) {
   return o;
 }
 
-/** x = proužek nebo více pohledů na tutéž šipku (výsledky se zprůměrují). prior = { len: obvyklá délka v mm, sd: její poměrná nejistota }. Vrací { t: poloha hrotu v mm od konce letky, p: soustředěnost, sd: rozptyl v mm }. */
+/** x = proužek nebo více pohledů na tutéž šipku (výsledky se zprůměrují). prior = { len: obvyklá délka v mm, sd: její poměrná nejistota, see(t): co v tom místě vidí druhá síť (logaritmus) }. Vrací { t: poloha hrotu v mm od konce letky, p: soustředěnost, sd: rozptyl v mm }. */
 export function locate(net, x, prior = null) {
   const xs = Array.isArray(x) ? x : [x], l = new Float32Array(T); for (const e of xs) { const r = run(net, e); for (let i = 0; i < T; i++) l[i] += r[i] / xs.length; }
   if (prior) for (let i = 0; i < T; i++) l[i] -= 0.5 * ((i - LEAD - prior.len) / (prior.len * prior.sd)) ** 2;
+  if (prior?.see) for (let i = 0; i < T; i++) l[i] += prior.see(i - LEAD);
   let m = -1e9; for (const v of l) if (v > m) m = v;
   const p = l.map((v) => Math.exp(v - m)); let z = 0; for (const v of p) z += v;
   let b = 0; for (let i = 0; i < T; i++) { p[i] /= z; if (p[i] > p[b]) b = i; }

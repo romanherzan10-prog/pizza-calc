@@ -1,5 +1,5 @@
 // Offline režim: při instalaci uloží celou aplikaci, pak nejdřív zkusí síť a bez ní jede z telefonu.
-const V = 'sipkomat-5';
+const V = 'sipkomat-6';
 const FILES = ['./', 'index.html', 'manifest.webmanifest', 'css/app.css', 'fonts/saira-latin.woff2', 'fonts/saira-latin-ext.woff2', 'icons/icon.svg', 'icons/icon-192.png', 'audio/caller-cs.json', 'audio/caller-cs.bin',
   ...['app', 'board', 'boardnet', 'bot', 'calibrate', 'camera', 'checkout', 'detect', 'engine', 'games', 'homography', 'learn', 'online', 'relay', 'room', 'shots', 'store', 'tipnet', 'tracker', 'ui', 'voice', 'worker'].map((f) => `js/${f}.js`), 'js/tipnet.json', 'js/boardnet.json'];
 self.addEventListener('install', (e) => e.waitUntil(caches.open(V).then((c) => c.addAll(FILES.map((f) => new Request(f, { cache: 'reload' })))).then(() => self.skipWaiting())));

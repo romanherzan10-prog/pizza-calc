@@ -321,7 +321,7 @@ function onCam(e) {
   if (e.type === 'dart') {
     if (!S.over && !S.legWin && remote(S.cur)) { if (Date.now() - early > 8000) { early = Date.now(); toast('Ještě hází soupeř, tahle šipka se nepočítá.', 5000); caller.say(['wait'], { cut: true }); } return; }
     if (S.waiting || away(S.cur)) return;
-    pulled = false; throwDart(e.hit, { x: +e.board[0].toFixed(4), y: +e.board[1].toFixed(4), auto: 1, p: +e.p.toFixed(2), alt: e.p < 0.86 ? e.alt.slice(1, 3).filter((a, k) => (!k || a.p > 0.08) && !(M.cfg.o.bull === 'fat' && a.d.n === 25 && e.hit.n === 25)).map((a) => label(a.d)) : [] });
+    pulled = false; throwDart(e.hit, { x: +e.board[0].toFixed(4), y: +e.board[1].toFixed(4), auto: 1, p: +e.p.toFixed(2), alt: e.p < 0.88 ? e.alt.slice(1, 3).filter((a, k) => (!k || a.p > 0.08) && !(M.cfg.o.bull === 'fat' && a.d.n === 25 && e.hit.n === 25)).map((a) => label(a.d)) : [] });
     seen.set(M.log.length - 1, Object.assign(e, { who: S.turns.concat(S.turn).findLast((t) => t.darts.some((x) => x.log === M.log.length - 1))?.player })); if (seen.size > 9) seen.delete(seen.keys().next().value);
     try { snaps.set(M.log.length - 1, closeup(e)); if (snaps.size > 12) snaps.delete(snaps.keys().next().value); } catch { /* jen náhled */ }
   }
