@@ -56,13 +56,15 @@ export class Camera {
   }
   async frames(n = 4) { const r = this.roi, out = []; for (let i = 0; i < n; i++) { if (i) await this.nextFrame(); out.push(this.grab(r.x, r.y, r.w, r.h, r.ow, r.oh).data.buffer); } return out; }
   nextFrame() { return new Promise((ok) => { let done = 0; const f = () => { if (!done) { done = 1; ok(); } }; if (this.video.requestVideoFrameCallback) this.video.requestVideoFrameCallback(f); setTimeout(f, 90); }); }
-  async rebase() { if (!this.roi) return; const l = await this.frames(5); await this.ask('rebase', { list: l }, l); this.setState('watch'); }
+  /** Naučené šipky hráče na řadě. */
+  teach(dart) { const k = JSON.stringify(dart); if (this.taught === k) return; this.taught = k; this.ask('teach', { dart }); }
+  async rebase() { if (!this.roi) return; const l = await this.frames(5); this.before = this.snapshot(); this.lost = null; await this.ask('rebase', { list: l }, l); this.setState('watch'); }
   setState(s) { if (this.state !== s) { this.state = s; this.on({ type: 'state', state: s }); } }
 
   /** Malý náhled každých ~70 ms; teprve po ustálení se posílá plné rozlišení. */
   watch() {
     const key = (this.loop = Math.random()), r = this.roi, S = 150, sw = S, sh = Math.max(40, Math.round((S * r.h) / r.w)), cv = document.createElement('canvas');
-    let prev = null, done = null, calm = 0, dirty = false, busy = false, odd = 0, hand = false;
+    let prev = null, done = null, again = 0, calm = 0, dirty = false, busy = false, odd = 0, hand = false;
     const small = () => { const d = this.grab(r.x, r.y, r.w, r.h, sw, sh, cv).data, o = new Float32Array(sw * sh); for (let i = 0; i < o.length; i++) o[i] = d[i * 4] * 0.35 + d[i * 4 + 1] * 0.5 + d[i * 4 + 2] * 0.15; return o; };
     const diff = (a, b) => { let m = 0, s = 0; for (let i = 0; i < a.length; i += 3) s += a[i] - b[i]; s /= a.length / 3; for (let i = 0; i < a.length; i++) if (Math.abs(a[i] - b[i] - s) > 13) m++; return m; };
     const tick = async () => {
@@ -80,19 +82,24 @@ export class Camera {
             if (calm >= 20) { hand = false; this.blind = false; busy = true; await this.rebase(); this.onBoard = 0; busy = false; prev = null; this.on({ type: 'empty' }); }
           }
           if (!dirty && done && calm % 12 === 11 && diff(f, done) > 7) dirty = true; // pomalá změna bez pohybu
+          if (!dirty && again && calm >= 24) dirty = true; // nepřečtená změna: zkusí to znovu z čerstvých snímků
           if (dirty && calm >= 3) {
             busy = true; dirty = false;
             const l = await this.frames(4), snap = this.snapshot(), after = small();
             if (diff(after, f) > 7) { dirty = true; calm = 0; busy = false; prev = after; setTimeout(tick, 60); return; } // ještě se to hýbe
             const e = await this.ask('look', { list: l }, l); done = after; prev = after; calm = 0; busy = false;
             if (this.loop !== key) return;
-            if (e.type === 'dart') { e.snap = snap; odd = 0; this.onBoard++; this.setState('watch'); }
+            if (e.type === 'dart') { e.snap = snap; e.prev = this.before; e.roi = r; odd = 0; this.onBoard++; this.setState('watch'); }
             else if (e.type === 'moved') { odd++; this.setState('moved'); if (odd >= 2) { odd = 0; await this.recover(); } }
             else this.setState(e.type === 'hand' ? 'hand' : 'watch');
             if (e.type === 'hand') { if (++odd > 14) { odd = 0; await this.recover(); } } else if (e.type !== 'moved') odd = 0;
             if (e.type === 'empty') { this.onBoard = 0; hand = false; }
             if (e.type === 'error') console.error(e.error);
-            this.on(e);
+            if (['dart', 'none', 'empty', 'out', 'ready'].includes(e.type)) { this.before = snap; this.lost = null; } else if (e.type === 'hand') this.lost = { snap, prev: this.before, roi: r }; // záběr, ze kterého se šipka nepoznala
+            again = e.type === 'hand' && !e.big ? again + 1 : 0;
+            if (again > 3) { // ani po čtyřech pokusech to nejde přečíst: zeptá se hráče a další šipku čte samostatně
+              again = 0; await this.ask('accept'); this.before = snap; this.onBoard++; this.setState('watch'); this.on({ type: 'unread' });
+            } else this.on(e);
           }
         }
         prev = f;

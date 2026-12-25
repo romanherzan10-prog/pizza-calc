@@ -58,3 +58,12 @@ test('šipka po šipce, ruka, vyndání a prázdný terč', () => {
   const e = look(); assert.equal(e.type, 'empty');
   assert.equal(look([D[1]]).type, 'dart');
 });
+test('doostření, posunutý terč a blikající displej šipku neschovají', () => {
+  const net = unpack(JSON.parse(fs.readFileSync(new URL('../js/tipnet.json', import.meta.url)))), t = new Tracker(net), r = roiFor(cal.H, cal.rad, mm, W, H, { pxmm: 9 });
+  t.setView({ H: r.H, rad: cal.rad, mm, w: r.ow, h: r.oh, cx: r.cx, cy: r.cy, f: r.f }); t.rebase([cut(empty, r), cut(scene(), r)]);
+  // zvětšení o 0,4 %, posun o 1,5 px a lehké rozostření
+  const shift = (d, k, dx, dy) => { const o = new Uint8ClampedArray(d.length).fill(255); for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) { const u = Math.max(0, Math.min(W - 1.01, W / 2 + (x - W / 2) * k + dx)), v = Math.max(0, Math.min(H - 1.01, H / 2 + (y - H / 2) * k + dy)), a = u | 0, b = v | 0, p = u - a, q = v - b, i = (b * W + a) * 4, j = (y * W + x) * 4; for (let c = 0; c < 3; c++) o[j + c] = (d[i + c] * (1 - p) + d[i + 4 + c] * p) * (1 - q) + (d[i + W * 4 + c] * (1 - p) + d[i + W * 4 + 4 + c] * p) * q; } return o; };
+  const D = [[0.02, 0.59, [220, 40, 40]], [-0.5, -0.2, [40, 80, 220]]], lamp = (x, y) => (y < 40 && x > 380 && x < 520 ? [255, 60, 40] : null); // displej nad terčem se rozsvítí
+  const moves = [[1.004, 1.5, -1], [0.997, -1.2, 0.8]];
+  for (let k = 1; k <= 2; k++) { const f = () => cut(shift(scene(D.slice(0, k), k === 1 ? lamp : null), ...moves[k - 1]), r), e = t.look([f(), f()]); assert.equal(e.type, 'dart', `šipka ${k}: ${e.type}`); const [x, y] = D[k - 1]; assert.ok(Math.hypot(e.board[0] - x, e.board[1] - y) < 0.05, `šipka ${k} mimo o ${(Math.hypot(e.board[0] - x, e.board[1] - y) * mm).toFixed(1)} mm`); }
+});

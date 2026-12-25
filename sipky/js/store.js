@@ -8,7 +8,7 @@ const fresh = () => ({
   people: [{ id: 1, name: 'Hráč 1', color: 0, plain: true }, { id: 2, name: 'Hráč 2', color: 1, plain: true }], nextId: 3,
   setup: { game: 'x01', o: {}, players: [{ id: 1 }, { id: 2 }], legs: 1, sets: 1, cam: true },
   voice: { on: true, darts: 'each', left: true, names: true, cheer: true, volume: 1 },
-  board: 'soft155', live: null, net: null, history: [],
+  board: 'soft155', live: null, net: null, history: [], learn: {}, taught: false, // learn = potvrzené hody pro naučení šipek (viz learn.js)
 });
 let db;
 try { db = { ...fresh(), ...JSON.parse(localStorage.getItem(KEY) || '{}') }; db.voice = { ...fresh().voice, ...db.voice }; db.setup = { ...fresh().setup, ...db.setup }; } catch { db = fresh(); }

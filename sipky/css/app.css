@@ -119,7 +119,7 @@ input[type='range'] { width: 100%; height: 44px; accent-color: #FFC933; }
 .pt circle { fill: rgb(14 42 49 / .35); stroke: #F3F0E4; stroke-width: 2.5; }
 .pt .hit { fill: transparent; stroke: none; }
 .over .pt path { stroke: #F3F0E4; stroke-width: 2; }
-.s-camera .top { position: absolute; top: 0; left: 0; right: 0; z-index: 1; text-shadow: 0 1px 6px #000; }
+.s-camera .top:not(.flat) { position: absolute; top: 0; left: 0; right: 0; z-index: 1; text-shadow: 0 1px 6px #000; }
 .aim { flex: none; background: var(--base); padding: 14px 16px calc(var(--sb) + 14px); display: grid; gap: 12px; }
 .aim .state { font-size: 18px; line-height: 1.35; min-height: 2.7em; padding-left: 14px; border-left: 6px solid var(--mute); }
 .aim .state.good { border-color: #6FDD8B; }
@@ -201,6 +201,18 @@ input[type='range'] { width: 100%; height: 44px; accent-color: #FFC933; }
 .cricket .pt { font-size: 32px; font-weight: 800; font-stretch: 55%; }
 .mk { width: min(30px, 88%); fill: none; stroke: currentColor; stroke-width: 2.6; stroke-linecap: round; vertical-align: middle; }
 
+/* učení před hrou */
+.about + .soft { margin-top: 12px; }
+.learn { display: flex; flex-direction: column; gap: 16px; }
+.ask1 { background: var(--text); color: var(--ink); min-height: 60px; font-weight: 650; }
+.seen { display: grid; gap: 10px; }
+.seen li { display: grid; grid-template-columns: 104px 1fr auto; align-items: stretch; gap: 10px; background: var(--panel); border-radius: 12px; overflow: hidden; }
+.seen img, .seen .noimg { width: 104px; height: 104px; object-fit: cover; display: grid; place-items: center; font-size: 14px; color: var(--mute); background: var(--deep); }
+.seen .read { display: grid; align-content: center; justify-items: start; line-height: 1; min-width: 0; }
+.seen .read b { font-size: 56px; font-weight: 800; font-stretch: 60%; }
+.seen .read i { font-style: normal; font-size: 15px; margin-top: 6px; color: var(--mute); text-decoration: underline; text-underline-offset: 3px; }
+.seen .or { background: var(--text); color: var(--ink); font-weight: 650; font-size: 18px; padding: 0 16px; max-width: 124px; line-height: 1.15; }
+
 /* výsledek a statistiky */
 .flood.win { flex: 0 0 38%; }
 .win .who { flex: 1; min-height: 0; flex-direction: column; align-items: stretch; gap: 4px; padding: 0 16px 14px; }
@@ -262,7 +274,7 @@ input[type='range'] { width: 100%; height: 44px; accent-color: #FFC933; }
   .cricket th, .cricket td { height: 46px; }
   .keys button, .mods button { height: 40px; }
   .acts .soft, .acts .go { min-height: 48px; padding: 6px 10px; font-size: 16px; }
-  .s-camera { flex-direction: row !important; }
+  .s-camera:not(:has(.flat)) { flex-direction: row !important; }
   .aim { width: 300px; align-content: end; overflow-y: auto; }
   .aim .tools { flex-wrap: wrap; } .aim .tools > * { flex: 1 1 110px; }
   .s-result .flood.win { flex: 0 0 38%; }

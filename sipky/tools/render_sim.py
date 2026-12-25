@@ -18,6 +18,8 @@ OUT, A, B = sys.argv[1], int(sys.argv[2]), int(sys.argv[3])
 arg = lambda n, d: int(sys.argv[sys.argv.index(n) + 1]) if n in sys.argv else d
 SIZE, SPP = arg('--size', 960), arg('--samples', 12)
 MULTI, SHOTS = arg('--multi', 0), arg('--shots', 3)
+SETS = arg('--sets', 1)  # kolik trojic šipek hodit na tentýž terč (trénink sítě, která hledá šipku v celém obraze)
+REAL = arg('--real', 0)  # 1 = tvrdší světlo, starší šipky se při dopadu nové pohnou, terč v hranatém rámu
 os.makedirs(OUT, exist_ok=True)
 
 SCHEMES = [  # (tmavé pole, světlé pole, násobky u tmavých, násobky u světlých)
@@ -42,7 +44,7 @@ def seg(r, a, rad):
 
 
 def board_texture(rng, rad, path_c, path_h):
-    N = 3072
+    N = 3072 if SIZE > 600 else 1792
     half = rad['do'] * 1.32
     px = N / (2 * half)
     yy, xx = np.mgrid[0:N, 0:N].astype(np.float32)
@@ -194,7 +196,9 @@ def scene(i):
         o.rotation_euler = (Vector((0, 0, 0)) - Vector(loc)).to_track_quat('-Z', 'Y').to_euler()
     warm = lambda: rng.choice([(1, .82, .62), (1, .93, .85), (.9, .95, 1)])
     P = 1e6 * rng.uniform(9, 16)
-    area((rng.uniform(-900, 900), rng.uniform(700, 1500), rng.uniform(700, 1800)), rng.choice([60, 200, 500]), P, warm())
+    area((rng.uniform(-900, 900), rng.uniform(700, 1500), rng.uniform(700, 1800)), rng.choice([25, 40, 80, 250] if REAL else [60, 200, 500]), P, warm())
+    if REAL and rng.random() < .5:  # hranatý rám domácího terče
+        bpy.ops.mesh.primitive_cube_add(size=1, location=(0, -R * .12, -20)); bpy.context.object.scale = (2 * R * 1.34, 2 * R * 1.5, 34); bpy.context.object.data.materials.append(mat('ram', rng.choice([(18, 18, 20), (40, 40, 44), (70, 20, 20)]), .4))
     if rng.random() < .6: area((rng.uniform(-1500, 1500), rng.uniform(-200, 1200), rng.uniform(800, 2000)), rng.choice([100, 600]), P * rng.uniform(.2, .8), warm())
     w = bpy.data.worlds.new('w'); sc.world = w; w.use_nodes = True
     w.node_tree.nodes['Background'].inputs[1].default_value = rng.uniform(.12, .5)
@@ -213,7 +217,8 @@ def scene(i):
     f = D / (2 * R * 1.27) * rng.uniform(.88, .97)
     cam.sensor_width = 36; cam.lens = 36 * f; cam.clip_end = 20000; cam.clip_start = 1
     sc.render.resolution_x = sc.render.resolution_y = SIZE
-    sc.render.engine = 'CYCLES'; sc.cycles.samples = SPP; sc.cycles.use_denoising = True; sc.cycles.device = 'CPU'
+    sc.render.engine = 'CYCLES'; sc.cycles.samples = SPP; sc.cycles.use_denoising = True; sc.cycles.device = 'CPU'; sc.render.use_persistent_data = True
+    if arg('--threads', 0): sc.render.threads_mode = 'FIXED'; sc.render.threads = arg('--threads', 0)
     sc.cycles.max_bounces = 4; sc.view_settings.view_transform = 'Standard'
     sc.render.image_settings.file_format = 'PNG'
     K = np.array([[f * SIZE, 0, SIZE / 2], [0, f * SIZE, SIZE / 2], [0, 0, 1]])
@@ -234,12 +239,14 @@ def scene(i):
         return st
     st = style()
     group = rng.random() < .6
-    aim = rng.choice([(0, (rad['ti'] + rad['to']) / 2), (0, 0), (-math.sin(math.radians(18)) * (rad['ti'] + rad['to']) / 2, -math.cos(math.radians(18)) * (rad['ti'] + rad['to']) / 2), ((rad['ti'] + rad['to']) / 2 * math.sin(math.radians(90)), 0)])
+    aims = lambda: rng.choice([(0, (rad['ti'] + rad['to']) / 2), (0, 0), (-math.sin(math.radians(18)) * (rad['ti'] + rad['to']) / 2, -math.cos(math.radians(18)) * (rad['ti'] + rad['to']) / 2), ((rad['ti'] + rad['to']) / 2 * math.sin(math.radians(90)), 0)])
+    aim = aims()
     truth = dict(id=i, size=SIZE, H=H.tolist(), rad=rad, cam=dict(theta=math.degrees(th_), phi=math.degrees(ph), D=D, f=f * SIZE), darts=[])
     sc.render.filepath = f'{OUT}/s{i:03d}_0.png'; bpy.ops.render.render(write_still=True)
+    lean = ((rng.gauss(0, 3), 4), (rng.gauss(3, 4), 5)) if REAL else ((0, 6), (2, 7))  # každý hráč má svůj obvyklý sklon šipky
     def place(x, y, st, shot):
         e, objs = make_dart(rng, st)
-        yaw, pitch = math.radians(rng.gauss(0, 6)), math.radians(rng.gauss(2, 7))
+        yaw, pitch = math.radians(rng.gauss(*lean[0])), math.radians(rng.gauss(*lean[1]))
         ax = Vector((math.tan(yaw), math.tan(pitch), 1)).normalized()
         e.rotation_mode = 'QUATERNION'
         e.rotation_quaternion = ax.to_track_quat('Z', 'Y') @ Quaternion((0, 0, 1), rng.uniform(0, math.pi / 2))
@@ -262,11 +269,18 @@ def scene(i):
                 for o in [*objs, e]: bpy.data.objects.remove(o)
         json.dump(truth, open(f'{OUT}/s{i:03d}.json', 'w')); os.remove(tc); os.remove(th)
         return
-    for k in range(3):
+    stuck = []
+    for k in range(3 * SETS):
+        if k and k % 3 == 0:  # další trojice: šipky ven, jiné šipky, jiný cíl
+            for e, objs in stuck:
+                for o in [*objs, e]: bpy.data.objects.remove(o)
+            stuck, st, group, aim = [], style(), rng.random() < .6, aims()
         if group: x, y = rng.gauss(aim[0], 19), rng.gauss(aim[1], 19)
         else:
             rr, tt = R * 1.05 * math.sqrt(rng.random()), rng.uniform(0, 2 * math.pi); x, y = rr * math.cos(tt), rr * math.sin(tt)
-        place(x, y, st, k + 1)
+        if REAL:
+            for e, _ in stuck: e.rotation_quaternion = Quaternion((rng.gauss(0, 1), rng.gauss(0, 1), 0), math.radians(rng.gauss(0, 1.3))) @ e.rotation_quaternion
+        stuck.append(place(x, y, st, k + 1))
         sc.render.filepath = f'{OUT}/s{i:03d}_{k + 1}.png'; bpy.ops.render.render(write_still=True)
     json.dump(truth, open(f'{OUT}/s{i:03d}.json', 'w'))
     os.remove(tc); os.remove(th)

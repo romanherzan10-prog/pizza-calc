@@ -1,7 +1,9 @@
 // Sledování terče: z ustálených snímků pozná novou šipku, ruku, vyndání šipek i pohnutý telefon.
 // Nezná pravidla hry – jen hlásí, co se na terči stalo.
-import { average, compare, likely, makeView } from './detect.js';
+import { align, average, compare, likely, makeView } from './detect.js';
 import { jacobian, project } from './homography.js';
+import { sample } from './learn.js';
+import { hitAt } from './board.js';
 
 /** Pohled pro celý obraz; hlavní kamery telefonů mají ohnisko kolem 0,8 šířky videa. */
 export const fullView = (H, rad, mm, W, Hh) => makeView(H, rad, mm, W, Hh, W / 2, Hh / 2, 0.8 * Math.max(W, Hh));
@@ -37,29 +39,52 @@ export function alternatives(view, o) {
   return [...sum.values()].sort((a, b) => b.p - a.p).slice(0, 4);
 }
 
+/**
+ * „Mimo“ se nikdy neohlásí jako hotová věc: šipka v terči skoro vždy je, spíš se hrot přečetl vedle.
+ * Těsně za okrajem se nabídne nejbližší pole, dál zůstane mimo, ale vždycky s otázkou.
+ */
+export function doubtMiss(e, rad) {
+  if (e.hit.n) return e;
+  const [x, y] = e.board, r = Math.hypot(x, y) || 1, near = hitAt((x / r) * 0.97, (y / r) * 0.97, rad), seen = e.alt.find((a) => a.d.n), inside = seen && seen.p > 0.12 ? seen.d : near, miss = { n: 0, m: 0 };
+  const first = r < 1.07 ? inside : miss, second = r < 1.07 ? miss : inside, p = Math.min(0.6, Math.max(0.4, e.p));
+  return { ...e, hit: first, p, alt: [{ d: first, p }, { d: second, p: 1 - p }], cands: [...(e.cands || []), { d: inside, w: 0, s: e.cands?.[0]?.s }] };
+}
+
 export class Tracker {
-  constructor(net = null) { this.net = net; this.view = null; this.empty = null; this.ref = null; this.n = 0; }
-  setView(v) { this.view = makeView(v.H, v.rad, v.mm, v.w, v.h, v.cx, v.cy, v.f); this.empty = this.ref = null; this.n = 0; return this.view; }
+  constructor(net = null) { this.net = net; this.view = null; this.empty = null; this.ref = null; this.n = 0; this.known = []; this.dart = null; this.eye = null; }
+  /** Naučená délka a sklon šipek hráče, který je na řadě (viz learn.js). */
+  teach(d) { this.dart = d; if (this.view) this.view.dart = d; }
+  setView(v) { this.view = makeView(v.H, v.rad, v.mm, v.w, v.h, v.cx, v.cy, v.f); this.view.dart = this.dart; this.home = this.empty = this.ref = null; this.n = 0; this.known = []; return this.view; }
   /** Aktuální stav terče se bere jako prázdný terč. */
-  rebase(list) { const f = average(list, this.view.w, this.view.h); this.empty = this.ref = f; this.n = 0; }
-  look(list) {
-    const v = this.view; if (!v) return { type: 'idle' };
-    const cur = average(list, v.w, v.h);
-    if (!this.ref) { this.ref = this.empty = cur; this.n = 0; return { type: 'ready' }; }
-    const o = compare(v, this.ref, cur, { net: this.net, gate: this.n ? (pts) => this.returned(pts, cur) : null });
+  rebase(list) { const f = average(list, this.view.w, this.view.h); this.home = this.empty = this.ref = f; this.n = 0; this.known = []; }
+  look(list) { return this.view ? this.see(average(list, this.view.w, this.view.h)) : { type: 'idle' }; }
+  /** Všechny snímky se převádějí do polohy prvního (kalibrovaného), takže nevadí doostření ani pomalé sjíždění telefonu. */
+  see(raw) {
+    const v = this.view;
+    if (!this.ref) { this.home = this.ref = this.empty = raw; this.n = 0; return { type: 'ready' }; }
+    const cur = align(this.home ||= this.empty, raw, v); if (!cur) return { type: 'moved' };
+    const o = compare(v, this.ref, cur, { aligned: true, net: this.net, eye: this.eye, known: this.known, empty: this.empty, gate: this.n ? (pts) => this.returned(pts, cur) : null });
     if (o.kind === 'none') { this.ref = cur; if (!this.n) this.empty = cur; return { type: 'none', shift: o.shift }; }
     if (o.kind === 'big' && o.moved === true) return { type: 'moved' };
-    const mm2 = (o.pts?.length || 0) / (v.pxmm * v.pxmm), wide = mm2 / Math.max(20, o.lenmm);
+    const mm2 = o.size || 0, wide = mm2 / Math.max(20, o.lenmm);
     const odd = o.kind === 'dart' && (mm2 > 5200 || (wide > 34 && mm2 > 2600) || o.len < 0.3 || o.len > 2.4);
     // srovnání s prázdným terčem je drahé, dělá se jen když to nevypadá na novou šipku
     if (this.n && (o.kind !== 'dart' || odd)) {
-      if (compare(v, this.empty, cur, { quick: true }).kind === 'none') { this.ref = this.empty = cur; const n = this.n; this.n = 0; return { type: 'empty', n }; }
-      if (o.kind === 'gone') { this.ref = cur; this.n = Math.max(1, this.n - 1); return { type: 'out' }; }
+      if (compare(v, this.empty, cur, { aligned: true, quick: true }).kind === 'none') { this.ref = this.empty = cur; const n = this.n; this.n = 0; this.known = []; return { type: 'empty', n }; }
+      if (o.kind === 'gone') { this.ref = cur; this.n = Math.max(1, this.n - 1); this.pulled(o.pts); return { type: 'out' }; }
     }
-    if (o.kind === 'big' || odd) return { type: 'hand', odd };
-    const alt = alternatives(v, o); this.ref = cur; this.n++;
-    return { type: 'dart', hit: alt[0].d, raw: o.hit, p: alt[0].p, alt, board: o.board, tip: o.tip, end: o.end, len: o.len, sd: o.sd };
+    if (o.kind === 'big' || odd) { this.last = cur; return { type: 'hand', odd, big: o.kind === 'big' }; }
+    const alt = alternatives(v, o); this.ref = cur; this.n++; this.known.push({ tip: o.tip, end: o.end, axis: o.axis });
+    return doubtMiss({ type: 'dart', hit: alt[0].d, raw: o.hit, p: alt[0].p, alt, board: o.board, tip: o.tip, end: o.end, len: o.len, sd: o.sd,
+      cands: [o, ...(o.rivals || [])].map((c) => ({ d: hitAt(c.board[0], c.board[1], v.rad), w: +(c.w ?? 1).toFixed(3), s: sample(v.P, c.board, c.end) })) }, v.rad);
   }
+  /** Vyndaná šipka přestane platit za starší šipku v terči. */
+  pulled(pts) {
+    const near = (k) => { const ex = k.end[0] - k.tip[0], ey = k.end[1] - k.tip[1], L = ex * ex + ey * ey || 1; let n = 0; for (const [x, y] of pts) { const t = Math.max(0, Math.min(1, ((x - k.tip[0]) * ex + (y - k.tip[1]) * ey) / L)); if (Math.hypot(x - k.tip[0] - t * ex, y - k.tip[1] - t * ey) < 8 * this.view.pxmm) n++; } return n; };
+    let best = -1, top = 0; this.known.forEach((k, i) => { const n = near(k); if (n > top) { top = n; best = i; } }); if (best >= 0) this.known.splice(best, 1);
+  }
+  /** Změna, kterou nešlo přečíst, ale už se nehýbe: bere se jako šipka, aby se další šipka četla sama za sebe. */
+  accept() { if (this.last) { this.ref = this.last; this.last = null; this.n++; } }
   /** Vypadají změněná místa zase jako prázdný terč? Pak někdo šipku vyndal. */
   returned(pts, cur) {
     const E = this.empty.c, R = this.ref.c, C = cur.c, n = this.view.w * this.view.h, g = [0, 1, 2].map((k) => { let a = 0, b = 0; for (let i = 5; i < n; i += 211) { a += C[k][i]; b += E[k][i]; } return b ? a / b : 1; });

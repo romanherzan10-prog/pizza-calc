@@ -1,17 +1,25 @@
 # Šipkomat
 
 Telefon na stojánku sleduje terč na soft šipky, pozná každý hod, počítá hru a hlásí ho česky nahlas.
-Webová aplikace bez vlastního serveru a bez účtu: obraz z kamery neopouští telefon, hráči a statistiky zůstávají v něm.
+Webová aplikace bez vlastního serveru a bez účtu. Obraz z kamery se zpracuje v telefonu a ven jde, jen když hráč sám pošle ukázky.
+Hráči a statistiky zůstávají v telefonu.
 
 ## Jak se to používá
 
 1. Terč dobře osvětlit ze dvou stran, aby šipky neházely jeden ostrý stín.
 2. Telefon postavit napevno vedle terče, 0,7–1,2 m daleko a 25–50° ze strany. V záběru musí být celý terč i s čísly.
 3. Vybrat hru a hráče, zapnout kameru a zkontrolovat, že obrys sedí a dvacítka je nahoře.
-4. Házet. Po třetí šipce je vyndat, tím přijde na řadu další hráč.
+4. Napoprvé proběhne učení: třikrát po třech šipkách, aplikace řekne, co vidí, a hráč čísla potvrdí nebo opraví.
+   Jde přeskočit a kdykoli zopakovat z úvodní obrazovky.
+5. Házet. Po třetí šipce je vyndat, tím přijde na řadu další hráč.
 
 Když si kamera není jistá, nabídne dvě nejpravděpodobnější čísla a stačí klepnout na to správné. Otázka zůstane
-i po vyndání šipek a na odpověď počká i závěrečná šipka. Všechno jde zadat i ručně.
+i po vyndání šipek a na odpověď počká i závěrečná šipka. Všechno jde zadat i ručně. „Mimo“ aplikace nikdy
+neohlásí sama, vždycky se zeptá a nabídne nejbližší pole.
+
+Potvrzené a opravené hody ji učí dál: z nich si počítá délku a sklon šipek každého hráče. Posledních 60 hodů se
+ukládá i se záběrem před a po. V Nastavení je jde tlačítkem „Poslat ukázky z terče“ poslat jako jeden soubor,
+podle kterého se dá rozpoznávání doladit na skutečném terči (`tools/samples.mjs`).
 
 ## Hry
 
@@ -49,6 +57,8 @@ Po změně souborů zvednout číslo `V` v `sw.js`, jinak zůstane v telefonech 
 | `js/calibrate.js` | najde terč v obraze a spočítá převod z obrazu na terč |
 | `js/detect.js` | porovná snímek před hodem a po hodu, najde osu šipky a konec hrotu |
 | `js/tipnet.js`, `js/tipnet.json` | malá neuronová síť, která na pruhu podél šipky určí konec hrotu |
+| `js/boardnet.js`, `js/boardnet.json` | druhá síť, která se dívá na celý terč a odliší novou šipku od stínu, displeje a zhoupnuté starší šipky |
+| `js/learn.js`, `js/shots.js` | učení z potvrzených hodů, ukládání záběrů a jejich odeslání |
 | `js/tracker.js` | z porovnání dělá události: šipka, ruka, vyndáno, telefon se pohnul |
 | `js/camera.js`, `js/worker.js` | kamera, čekání na klidný obraz, výpočty mimo hlavní vlákno |
 | `js/engine.js`, `js/games.js`, `js/checkout.js`, `js/bot.js` | pravidla her, zavírání, soupeř |
