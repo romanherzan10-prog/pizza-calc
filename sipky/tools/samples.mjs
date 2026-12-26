@@ -1,7 +1,8 @@
 // Přehraje záběry poslané z telefonu (Nastavení → Poslat záběry z terče) a porovná, co aplikace řekne teď a co opravdu padlo.
-// node tools/samples.mjs soubor.txt [--png složka]     potřebuje ffmpeg na rozbalení JPEG
+// node tools/samples.mjs soubor.txt|složka [--png složka]     potřebuje ffmpeg na rozbalení JPEG
 import fs from 'node:fs';
 import path from 'node:path';
+import { gunzipSync } from 'node:zlib';
 import { execFileSync } from 'node:child_process';
 import { label } from '../js/board.js';
 import { unpackBoard } from '../js/boardnet.js';
@@ -10,7 +11,14 @@ import { unpack } from '../js/tipnet.js';
 import { Tracker } from '../js/tracker.js';
 import { fitDart, fitShift } from '../js/learn.js';
 
-const [file, opt, dir] = process.argv.slice(2), here = (f) => JSON.parse(fs.readFileSync(new URL(`../js/${f}`, import.meta.url))), pack = JSON.parse(fs.readFileSync(file, 'utf8'));
+/** Jeden soubor, nebo celá složka z tools/zabery.mjs. Hod poslaný dvakrát platí v novější podobě. */
+function open(f) {
+  if (!fs.statSync(f).isDirectory()) { const b = fs.readFileSync(f); return JSON.parse(b[0] === 0x1f ? gunzipSync(b) : b); }
+  const all = fs.readdirSync(f).filter((n) => /\.(json|json\.gz|txt)$/.test(n)).map((n) => open(path.join(f, n))), at = (p) => Math.max(0, ...p.hits.map((x) => x.at)); all.sort((a, b) => at(a) - at(b));
+  const hits = new Map(all.flatMap((p) => p.hits.map((x) => [x.id, x]))), read = new Map(all.flatMap((p) => (p.read || []).map((r) => [r[0], r])));
+  return { ...all.at(-1), hits: [...hits.values()].sort((a, b) => a.at - b.at), read: [...read.values()], frames: Object.assign({}, ...all.map((p) => p.frames)) };
+}
+const [file, opt, dir] = process.argv.slice(2), here = (f) => JSON.parse(fs.readFileSync(new URL(`../js/${f}`, import.meta.url))), pack = open(file);
 const net = unpack(here('tipnet.json')), eye = fs.existsSync(new URL('../js/boardnet.json', import.meta.url)) ? unpackBoard(here('boardnet.json')) : null;
 /** JPEG → RGBA ve velikosti, pro kterou platí uložená kalibrace. */
 const pixels = (id, w, h) => new Uint8ClampedArray(execFileSync('ffmpeg', ['-v', 'error', '-f', 'mjpeg', '-i', '-', '-vf', `scale=${w}:${h}`, '-f', 'rawvideo', '-pix_fmt', 'rgba', '-'], { input: Buffer.from(pack.frames[id].jpg, 'base64'), maxBuffer: 1 << 28 }));

@@ -1,5 +1,5 @@
 // Záběry hodů z každé hry pro doladění na skutečném terči: kde šipka byla, co aplikace řekla a co opravdu padlo.
-// Zůstávají v telefonu, ven jdou jen když je hráč sám pošle.
+// Zůstávají v telefonu, ven jdou jen když je hráč sám pošle nebo když zapne posílání (send.js).
 const W = 900, ROOM = 150e6, PART = 14e6; // kolik místa smí záběry zabrat a kolik se vejde do jednoho souboru (v JPEG)
 let open = null;
 const db = () => (open ||= new Promise((ok, no) => { const r = indexedDB.open('sipkomat', 1); r.onupgradeneeded = () => { r.result.createObjectStore('frames', { keyPath: 'id' }); r.result.createObjectStore('hits', { keyPath: 'id' }); }; r.onsuccess = () => ok(r.result); r.onerror = () => no(r.error); navigator.storage?.persist?.().catch(() => {}); }));
@@ -47,9 +47,9 @@ export function choose(list, room = PART) {
   return out.sort((p, q) => p.at - q.at);
 }
 /** Soubor se záběry, které ještě nebyly odeslané. Nejsou v něm jména. sent() se zavolá, až je soubor venku. */
-export async function pack(extra = {}) {
-  await last; const all = await hits(), list = choose(all), frames = {};
+export async function pack(extra = {}, room = PART) {
+  await last; const all = await hits(), list = choose(all, room), frames = {};
   for (const id of new Set(list.flatMap((x) => [x.a, x.b]))) { const f = id && (await run('frames', 'readonly', (o) => o.get(id))); if (f) frames[id] = { w: f.w, h: f.h, jpg: b64(f.buf) }; }
   const file = new File([JSON.stringify({ sipkomat: 2, ua: navigator.userAgent, ...extra, hits: list, frames })], `sipkomat-zabery-${new Date().toISOString().slice(0, 16).replace(/[T:]/g, '-')}.txt`, { type: 'text/plain' });
-  return { file, n: list.length, left: all.filter((x) => !x.sent).length - list.length, sent: () => run('hits', 'readwrite', (s) => { list.forEach((x) => s.put({ ...x, sent: true })); }) };
+  return { file, n: list.length, left: all.filter((x) => !x.sent).length - list.length, sent: () => run('hits', 'readwrite', (s) => { for (const x of list) s.get(x.id).onsuccess = (e) => { const now = e.target.result; if (now && now.b === x.b && now.final === x.final && now.truth === x.truth && !now.undone === !x.undone) s.put({ ...now, sent: true }); }; }) }; // co se mezitím opravilo, pošle se znovu
 }

@@ -12,6 +12,7 @@ import { Room } from './room.js';
 import { fullView } from './tracker.js';
 import { dartFor, fitShift, forget, remember } from './learn.js';
 import * as shots from './shots.js';
+import { cleanKey, flush, sending, verify } from './send.js';
 import { COLORS, addPerson, db, optionsOf, person, record, save, totals, unrecord } from './store.js';
 import { boardSVG, esc, fit, icon, num, plural } from './ui.js';
 import { Caller, dartKey, script } from './voice.js';
@@ -532,7 +533,18 @@ function readBox() {
   return `<section class="readbox"><p><b>${percent(r)}</b><span>šipek přečetla kamera správně, ${r.ok} z ${r.n}${r.ok < r.n ? `. ${plural(r.n - r.ok, 'opravenou', 'opravené', 'opravených')} jsem si zapamatoval i s fotkou` : ''}.</span></p><button class="soft wide" data-a="samples">Poslat záběry z terče</button></section>`;
 }
 /** Doplní na tlačítko, kolik hodů čeká na odeslání. */
-const showShots = () => shots.count().then((n) => document.querySelectorAll('[data-a="samples"]').forEach((b) => { b.textContent = n.fresh ? `Poslat záběry z terče (${n.fresh})` : n.all ? 'Záběry jsou odeslané' : 'Poslat záběry z terče'; }));
+const showShots = () => shots.count().then((n) => document.querySelectorAll('[data-a="samples"]').forEach((b) => { b.textContent = sending() ? `Posílám záběry${n.fresh ? ` (${n.fresh})` : ''}…` : n.fresh ? `Poslat záběry z terče (${n.fresh})` : n.all ? 'Záběry jsou odeslané' : 'Poslat záběry z terče'; b.disabled = sending(); }));
+/** Co se posílá spolu se záběry: naučené šipky a úspěšnost her, žádná jména. */
+const extras = () => ({ board: db.board, learn: Object.values(db.learn).flat(), read: db.history.filter((h) => h.read).slice(-40).map((h) => [h.at, h.read.n, h.read.ok]) });
+/** Když je posílání zapnuté, pošle neodeslané záběry. Nikdy během hry, ať nebrzdí kameru. */
+const SENT = { ok: 'Záběry jsou odeslané', sit: 'Odeslat to teď nejde. Zkusím to sám po další hře.', plno: 'Úložiště záběrů je plné. Záběry zůstávají v telefonu.', kod: 'Kód pro posílání už neplatí. Záběry zůstávají v telefonu.' };
+async function sendShots(loud = false) {
+  if (!db.send || sending() || (db.send.state === 'kod' && !loud) || !(await shots.count()).fresh || sending()) return; const f = flush(db.send.code, extras, () => db.send && ['home', 'result', 'stats', 'settings'].includes(screen)); showShots();
+  const r = await f, was = db.send?.state; if (db.send) { db.send.state = r; save(); } parcel = null; showShots(); if (loud || (r !== was && (r === 'plno' || r === 'kod'))) toast(SENT[r], 4500);
+}
+let sendCode = '';
+const sendSheet = () => `<h2>Posílat záběry po každé hře</h2><p class="about">Po každé hře se samy odešlou fotky terče a tvoje opravy do soukromého úložiště majitele aplikace. Podle nich se doladí čtení šipek. Jména v nich nejsou. Jedna hra má zhruba 10 MB a vypnout to jde kdykoli v Nastavení.</p>
+  <label class="field">Kód<input id="scode" value="${esc(sendCode)}" maxlength="24" autocomplete="off" autocapitalize="none" spellcheck="false" enterkeyhint="done"></label><button class="go" data-a="send-on">Zapnout posílání</button><button class="soft wide" data-a="sheet-close">Teď ne</button>`;
 function finishFree() { keepShots(); S.over = { win: [] }; record(M, S, readNow()); db.live = null; save(); go('result'); }
 
 /* ---------- statistiky a nastavení ---------- */
@@ -564,12 +576,12 @@ function settings() {
     <label class="field">Hlasitost<input type="range" min="0.2" max="1" step="0.1" value="${v.volume}" data-c="volume"></label><button class="soft wide" data-a="test">${icon('sound')}Vyzkoušet hlas</button></section>
   <section><h2>Terč</h2><div class="levels">${Object.entries(BOARDS).map(([k, b]) => `<button data-a="board" data-v="${k}" aria-pressed="${db.board === k}"><b>${b.name}</b></button>`).join('')}</div></section>
   <section><h2>Rozpoznávání šipek</h2><p class="about">${learned() ? `Aplikace zná ${plural(learned(), 'tvůj hod', 'tvoje hody', 'tvých hodů')} a podle nich pozná délku a sklon šipek.` : 'Aplikace se zatím tvoje šipky neučila. Udělá to při prvním zaměření terče.'}</p>${readings()}
-    <button class="soft wide" data-a="samples">Poslat záběry z terče</button><p class="about">Každá hra uloží fotku každé šipky a to, jestli jsi ji opravil. Podle poslaných záběrů se čtení doladí na tvůj terč. V souboru je jen výřez terče a čísla, žádná jména.</p>${learned() ? '<button class="link" data-a="relearn">Zapomenout naučené šipky</button>' : ''}</section>
+    <button class="soft wide" data-a="samples">Poslat záběry z terče</button><p class="about">Každá hra uloží fotku každé šipky a to, jestli jsi ji opravil. Podle poslaných záběrů se čtení doladí na tvůj terč. Posílá se jen výřez terče a čísla, žádná jména.</p>${db.send ? '<p class="about"><b>Posílání po každé hře je zapnuté.</b></p><button class="link" data-a="send-off">Vypnout posílání</button>' : '<button class="link" data-a="send-open">Posílat automaticky po každé hře</button>'}${learned() ? '<button class="link" data-a="relearn">Zapomenout naučené šipky</button>' : ''}</section>
   <section><h2>Kam s telefonem</h2><ol class="how"><li>Postav telefon na stativ nebo polici 0,7 až 1,2 m od terče, stranou od letu šipek.</li><li>Zadní kamera míří na terč šikmo, asi 25 až 50° od přímého pohledu. Zepředu šipka zakryje místo, kam dopadla.</li><li>V obraze musí být celý terč i s čísly.</li><li>Rozsviť na terč co nejrovnoměrněji. Nejlíp se poznají světlé nebo barevné hroty.</li><li>Po třetí šipce vyndej všechny šipky, hra sama přejde na dalšího hráče. Šipku, která v terči nezůstala, zapíše jako mimo.</li></ol></section>
-  <section><h2>Data</h2><p class="about">Obraz z kamery se zpracuje v telefonu. Záběry terče z her v něm zůstávají, zaberou nejvýš 150 MB a odešlou se, jen když je sám pošleš. Hráči a výsledky zůstávají jen v tomhle zařízení. Při online zápase se soupeři posílají jména a hody, zašifrovaně přes veřejné servery.</p><button class="soft wide" data-a="wipe">Smazat historii her</button></section></main>`;
+  <section><h2>Data</h2><p class="about">Obraz z kamery se zpracuje v telefonu. Záběry terče z her v něm zůstávají, zaberou nejvýš 150 MB a odešlou se, jen když je sám pošleš nebo když zapneš posílání po každé hře. Hráči a výsledky zůstávají jen v tomhle zařízení. Při online zápase se soupeři posílají jména a hody, zašifrovaně přes veřejné servery.</p><button class="soft wide" data-a="wipe">Smazat historii her</button></section></main>`;
 }
 const SCREENS = { home, learn, camera, match, result, stats, settings, online, join };
-after.match = netChip; after.result = after.settings = showShots;
+after.match = netChip; after.settings = showShots; after.result = () => { showShots(); setTimeout(sendShots, 1200); };
 
 /* ---------- ovládání ---------- */
 const leaveCam = () => { calKey++; hand = null; cal = null; };
@@ -599,9 +611,17 @@ const A = {
   'learn-who': (v) => { T.who = +v; teach(T.who); render(); }, 'learn-ok': learnOk, 'learn-end': learnEnd, 'learn-more': () => { T.round = ROUNDS; T.out = cam.onBoard > 0; render(); },
   'learn-fix': (v) => { editing = +v; mult = 1; openSheet(learnSheet(+v)); }, 'learn-lost': () => { editing = null; mult = 1; openSheet(learnSheet(null)); },
   'learn-alt': (v) => { const x = T.list[+v]; x.d = x.alt; x.ok = true; navigator.vibrate?.(18); render(); },
+  'send-open': () => openSheet(sendSheet),
+  'send-on': async (_, b) => {
+    const code = cleanKey($('#scode').value); if (code.length < 8) { toast('Opiš celý kód'); return; } b.disabled = true; b.textContent = 'Ověřuji kód…'; const r = await verify(code);
+    if (r !== 'ok' && r !== 'plno') { b.disabled = false; b.textContent = 'Zapnout posílání'; toast(r === 'kod' ? 'Tenhle kód neplatí. Zkontroluj ho a zkus to znovu.' : 'Úložiště teď neodpovídá. Zkontroluj připojení a zkus to znovu.', 4500); return; }
+    db.send = { code, state: r }; sendCode = ''; save(true); closeSheet(); toast('Posílání po každé hře je zapnuté', 3500); sendShots();
+  },
+  'send-off': () => { db.send = null; save(true); render(); toast('Posílání je vypnuté. Záběry zůstávají v telefonu.', 3500); },
   samples: async (_, b) => {
+    if (db.send && db.send.state !== 'plno' && db.send.state !== 'kod' && (await shots.count()).fresh) return sendShots(true);
     const n = await shots.count(); if (!n.fresh) { toast(n.all ? 'Všechny záběry už jsou odeslané. Další přibudou v příští hře.' : 'Zatím nejsou žádné záběry. Uloží se při učení a při hře s kamerou.', 4500); return; }
-    if (!parcel) { const was = b.textContent; b.textContent = 'Připravuji soubor…'; b.disabled = true; try { parcel = await shots.pack({ board: db.board, learn: Object.values(db.learn).flat(), read: db.history.filter((h) => h.read).slice(-40).map((h) => [h.at, h.read.n, h.read.ok]) }); } finally { b.disabled = false; b.textContent = was; } }
+    if (!parcel) { const was = b.textContent; b.textContent = 'Připravuji soubor…'; b.disabled = true; try { parcel = await shots.pack(extras()); } finally { b.disabled = false; b.textContent = was; } }
     const { file: f, left, sent } = parcel, done = async () => { parcel = null; await sent(); showShots(); if (left) toast(`Zbývá ještě ${plural(left, 'hod', 'hody', 'hodů')}. Klepni znovu a pošli další soubor.`, 6000); };
     if (navigator.canShare?.({ files: [f] })) { try { await navigator.share({ files: [f], title: 'Šipkomat, záběry z terče' }); return done(); } catch (e) { if (e.name === 'AbortError') return; if (e.name === 'NotAllowedError') { b.textContent = 'Soubor je připravený, pošli ho'; return; } } } // iPhone pustí sdílení jen hned po klepnutí
     const a = Object.assign(document.createElement('a'), { href: URL.createObjectURL(f), download: f.name }); a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 60000); toast('Soubor je uložený ve stažených'); await done();
@@ -633,8 +653,8 @@ document.addEventListener('click', (e) => {
   const s = e.target.closest('svg.pick'); if (s) { const r = s.getBoundingClientRect(), k = 248 / r.width, x = ((e.clientX - r.left) * k - 124) / 100, y = -((e.clientY - r.top) * k - 124) / 100; entered(hitAt(x, y, BOARDS.soft155)); }
 });
 document.addEventListener('change', (e) => { const k = e.target.dataset?.c; if (!k) return; db.voice[k] = e.target.type === 'checkbox' ? e.target.checked : +e.target.value; if (k === 'on' && !db.voice.on) caller.stop(); save(); });
-document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && sheet) A['sheet-close'](); if (e.key === 'Enter' && e.target.id === 'nm') $('[data-a="name"]')?.click(); if (e.key === 'Enter' && e.target.id === 'code') A.find(); if (e.key === 'Enter' && e.target.id === 'nick') e.target.blur(); });
-document.addEventListener('input', (e) => { if (e.target.id === 'nick') { setup().nick = e.target.value; save(); } });
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && sheet) A['sheet-close'](); if (e.key === 'Enter' && e.target.id === 'nm') $('[data-a="name"]')?.click(); if (e.key === 'Enter' && e.target.id === 'code') A.find(); if (e.key === 'Enter' && e.target.id === 'scode') $('[data-a="send-on"]')?.click(); if (e.key === 'Enter' && e.target.id === 'nick') e.target.blur(); });
+document.addEventListener('input', (e) => { if (e.target.id === 'nick') { setup().nick = e.target.value; save(); } if (e.target.id === 'scode') sendCode = e.target.value; });
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') { if (['match', 'camera', 'learn'].includes(screen)) awake(true); caller.ctx?.resume?.(); } else save(true); });
 let rz = 0; addEventListener('resize', () => { cancelAnimationFrame(rz); rz = requestAnimationFrame(() => { fit(root); if (screen === 'camera') drawGrid(); }); });
 addEventListener('popstate', () => {
@@ -651,6 +671,9 @@ history.replaceState({ s: 'home' }, '');
 if (db.net) openNet(db.net, true); else if (db.live?.online) db.live = null;
 render(); document.fonts?.ready.then(() => fit(root));
 if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js');
-const fromHash = () => { const c = cleanCode(/^#zapas=([\w-]+)$/.exec(location.hash)?.[1]); if (validCode(c)) lookFor(c); };
+const fromHash = () => {
+  const k = /^#zabery=([\w-]+)$/.exec(location.hash)?.[1]; if (k) { dropHash(); if (db.send) toast('Posílání po každé hře už je zapnuté', 3500); else if (!sheet && !['match', 'camera', 'learn'].includes(screen)) { sendCode = k; openSheet(sendSheet); } return; }
+  const c = cleanCode(/^#zapas=([\w-]+)$/.exec(location.hash)?.[1]); if (validCode(c)) lookFor(c); };
 addEventListener('hashchange', fromHash); fromHash();
+for (const e of ['online', 'pageshow']) addEventListener(e, () => setTimeout(sendShots, 3000));
 window.sipkomat = { cam, caller, get room() { return room; }, get state() { return S; }, get match() { return M; } }; // pro testy

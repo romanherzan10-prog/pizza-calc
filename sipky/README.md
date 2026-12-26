@@ -1,7 +1,7 @@
 # Šipkomat
 
 Telefon na stojánku sleduje terč na soft šipky, pozná každý hod, počítá hru a hlásí ho česky nahlas.
-Webová aplikace bez vlastního serveru a bez účtu. Obraz z kamery se zpracuje v telefonu a ven jde, jen když hráč sám pošle záběry.
+Webová aplikace bez vlastního serveru a bez účtu. Obraz z kamery se zpracuje v telefonu a ven jde, jen když hráč sám pošle záběry nebo zapne jejich posílání.
 Hráči a statistiky zůstávají v telefonu.
 
 ## Jak se to používá
@@ -35,6 +35,15 @@ Každá hra ukládá do telefonu záběr před a po každé šipce, co aplikace 
 a Nastavení ukazují, kolik procent šipek přečetla správně. Tlačítko „Poslat záběry z terče“ udělá jeden soubor z hodů,
 které ještě neodešly, opravené mají přednost. Úložiště má strop 150 MB, pak se mažou nejdřív odeslané a správně
 přečtené. Soubor přehraje a vyhodnotí `node tools/samples.mjs soubor.txt`.
+
+Kdo má kód, může si v Nastavení (nebo odkazem `#zabery=KÓD`) zapnout posílání po každé hře. Neodeslané záběry pak odejdou
+samy, když hra skončí, a když není signál, tak po další hře nebo po připojení (`js/send.js`). Bez kódu neodchází nic.
+
+- Příjem je Supabase Edge Function `sipkomat-zabery` ze souboru `server/zabery.ts`, záběry leží v soukromém bucketu `sipkomat`.
+  Úložiště bere nejvýš 300 MB.
+- Funkce zná jen otisky dvou kódů. Telefon smí jen přidávat, číst a mazat jde jen druhým kódem. Kódy v repozitáři nejsou.
+  Když se čtecí kód ztratí, nasadí se funkce znovu s otiskem nového.
+- `SIPKOMAT_KOD=… node tools/zabery.mjs složka` záběry stáhne, `node tools/samples.mjs složka` je vyhodnotí najednou.
 
 ## Jak přesně čte
 
@@ -91,7 +100,7 @@ Po změně souborů zvednout číslo `V` v `sw.js`, jinak zůstane v telefonech 
 | `js/detect.js` | porovná snímek před hodem a po hodu, najde osu šipky a konec hrotu |
 | `js/tipnet.js`, `js/tipnet.json` | malá neuronová síť, která na pruhu podél šipky určí konec hrotu |
 | `js/boardnet.js`, `js/boardnet.json` | druhá síť, která se dívá na celý terč a odliší novou šipku od stínu, displeje a zhoupnuté starší šipky |
-| `js/learn.js`, `js/shots.js` | učení z potvrzených hodů, ukládání záběrů a jejich odeslání |
+| `js/learn.js`, `js/shots.js`, `js/send.js` | učení z potvrzených hodů, ukládání záběrů a jejich odeslání |
 | `js/tracker.js` | z porovnání dělá události: šipka, ruka, vyndáno, telefon se pohnul |
 | `js/flight.js` | pozná pád odražené šipky v pohybu |
 | `js/camera.js`, `js/worker.js` | kamera, čekání na klidný obraz, výpočty mimo hlavní vlákno |
