@@ -8,7 +8,7 @@ const fresh = () => ({
   people: [{ id: 1, name: 'Hráč 1', color: 0, plain: true }, { id: 2, name: 'Hráč 2', color: 1, plain: true }], nextId: 3,
   setup: { game: 'x01', o: {}, players: [{ id: 1 }, { id: 2 }], legs: 1, sets: 1, cam: true },
   voice: { on: true, darts: 'each', left: true, names: true, cheer: true, volume: 1 },
-  board: 'soft155', live: null, net: null, history: [], learn: {}, taught: false, // learn = potvrzené hody pro naučení šipek (viz learn.js)
+  board: 'soft155', live: null, net: null, history: [], learn: {}, aim: null, taught: false, // learn = potvrzené hody pro naučení šipek (viz learn.js)
 });
 let db;
 try { db = { ...fresh(), ...JSON.parse(localStorage.getItem(KEY) || '{}') }; db.voice = { ...fresh().voice, ...db.voice }; db.setup = { ...fresh().setup, ...db.setup }; } catch { db = fresh(); }
@@ -26,10 +26,10 @@ export function addPerson(name) {
   const p = { id: db.nextId++, name, color: color < 0 ? db.nextId % COLORS.length : color }; db.people.push(p); return p;
 }
 /** Souhrn dohrané hry do historie. */
-export function record(m, S) {
+export function record(m, S, read = null) {
   const kpi = S.players.map((p, i) => ({ id: p.id ?? null, name: p.name, bot: p.bot ?? null, color: p.color, win: S.over ? S.over.win.includes(i) : false, legs: p.legs, darts: p.stat.darts, pts: p.stat.pts, first: p.stat.first, firstN: p.stat.firstN, t180: p.stat.t180, t140: p.stat.t140, t100: p.stat.t100, high: p.stat.high, outs: p.stat.outs, tries: p.stat.tries, best: p.stat.best, bestLeg: p.stat.bestLeg, marks: p.stat.marks, main: S.view[i].main, xy: p.stat.xy.slice(-300).map(([x, y]) => [Math.round(x * 1000) / 1000, Math.round(y * 1000) / 1000]) }));
   const old = db.history.findIndex((h) => h.at === m.at); if (old >= 0) db.history.splice(old, 1);
-  db.history.push({ at: m.at, game: m.cfg.game, o: m.cfg.o, players: kpi }); if (db.history.length > 300) db.history.shift(); save();
+  db.history.push({ at: m.at, game: m.cfg.game, o: m.cfg.o, players: kpi, ...(read?.n ? { read } : {}) }); if (db.history.length > 300) db.history.shift(); save();
 }
 export const unrecord = (m) => { const i = db.history.findIndex((h) => h.at === m.at); if (i >= 0) db.history.splice(i, 1); save(); };
 /** Součty hráče přes celou historii. */

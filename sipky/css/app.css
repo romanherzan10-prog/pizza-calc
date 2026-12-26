@@ -146,6 +146,7 @@ input[type='range'] { width: 100%; height: 44px; accent-color: #FFC933; }
 .slot { height: 68px; border-radius: 10px; background: var(--ink); color: var(--f); display: grid; align-content: center; justify-items: center; line-height: 1; overflow: hidden; }
 .slot b { font-size: 34px; font-weight: 750; font-stretch: 65%; }
 .slot i { font-style: normal; font-size: 14px; margin-top: 4px; font-weight: 550; }
+.slot b.word { font-size: 24px; font-stretch: 75%; }
 .slot.empty { background: none; box-shadow: inset 0 0 0 2px rgb(14 42 49 / .38); }
 .slot.now { box-shadow: inset 0 0 0 3px var(--ink); }
 .slot.maybe { background: var(--text); color: var(--ink); box-shadow: inset 0 0 0 3px var(--ink); }
@@ -170,6 +171,13 @@ input[type='range'] { width: 100%; height: 44px; accent-color: #FFC933; }
 .pick2 b { font-size: 60px; font-weight: 800; font-stretch: 60%; }
 .pick2 i { font-style: normal; font-size: 20px; font-weight: 600; }
 .pick2.word b { font-size: 34px; font-stretch: 75%; }
+.ask.lost p { grid-column: 1 / -1; }
+.ask.filled { grid-template-columns: 1fr auto; }
+.ask.filled div { display: flex; gap: 8px; }
+.ask.filled .soft { padding: 0 16px; }
+.readbox { display: grid; gap: 12px; margin: 20px 0 8px; }
+.readbox p { display: grid; grid-template-columns: auto 1fr; gap: 14px; align-items: center; font-size: 17px; line-height: 1.35; }
+.readbox b { font-size: 44px; font-weight: 750; font-stretch: 65%; line-height: 1; white-space: nowrap; }
 .pick2:active { background: #FFC933; }
 .acts { display: flex; gap: 8px; }
 .acts .soft { flex: 0 1 auto; min-height: 56px; }

@@ -1,4 +1,5 @@
 // Kamera telefonu: obraz, hlídání pohybu a posílání ustálených snímků do vlákna detekce.
+import { Flight, airFor } from './flight.js';
 import { roiFor } from './tracker.js';
 import { BOARDS } from './board.js';
 
@@ -52,13 +53,28 @@ export class Camera {
     this.cal = cal; this.onBoard = 0; this.blind = false; this.mm = mm; const [W, H] = this.size; this.vw = W; this.roi = roiFor(cal.H, cal.rad, mm, W, H); const r = this.roi;
     await this.lock(true); await wait(250);
     const v = await this.ask('view', { view: { H: r.H, rad: cal.rad, mm, w: r.ow, h: r.oh, cx: r.cx, cy: r.cy, f: r.f } }); this.tilt = v.tilt;
-    await this.rebase(); this.watch();
+    this.air = airFor(cal.H, W, H); await this.rebase(); this.watch(); this.fly();
   }
   async frames(n = 4) { const r = this.roi, out = []; for (let i = 0; i < n; i++) { if (i) await this.nextFrame(); out.push(this.grab(r.x, r.y, r.w, r.h, r.ow, r.oh).data.buffer); } return out; }
   nextFrame() { return new Promise((ok) => { let done = 0; const f = () => { if (!done) { done = 1; ok(); } }; if (this.video.requestVideoFrameCallback) this.video.requestVideoFrameCallback(f); setTimeout(f, 90); }); }
   /** Naučené šipky hráče na řadě. */
   teach(dart) { const k = JSON.stringify(dart); if (this.taught === k) return; this.taught = k; this.ask('teach', { dart }); }
+  /** Posun čtení naučený z oprav. */
+  nudge(by) { const k = JSON.stringify(by); if (this.moved === k) return; this.moved = k; this.ask('shift', { by }); }
   async rebase() { if (!this.roi) return; const l = await this.frames(5); this.before = this.snapshot(); this.lost = null; await this.ask('rebase', { list: l }, l); this.setState('watch'); }
+  /** Hlídá pád odražené šipky v malém obraze, pokud možno v každém snímku kamery. */
+  fly() {
+    const key = this.loop, a = this.air, cv = document.createElement('canvas'), F = new Flight(a.ow, a.oh, a.H, this.mm), video = this.video; this.flight = F; this.fell = null; let cost = 0, skip = 0;
+    const see = () => {
+      if (this.loop !== key || !this.live) return;
+      if (video.readyState >= 2 && !document.hidden && !(cost > 14 && ++skip % 2)) { // slabší telefon: každý druhý snímek
+        const t0 = performance.now(), d = this.grab(a.x, a.y, a.w, a.h, a.ow, a.oh, cv).data, g = new Float32Array(a.ow * a.oh); for (let i = 0; i < g.length; i++) g[i] = d[i * 4] * 0.35 + d[i * 4 + 1] * 0.5 + d[i * 4 + 2] * 0.15;
+        const f = F.push(t0 / 1000, g); if (f) this.fell = { ...f, at: t0 }; cost += (performance.now() - t0 - cost) * 0.1; this.airMs = cost; this.airNow = g;
+      }
+      if (video.requestVideoFrameCallback) video.requestVideoFrameCallback(see); else setTimeout(see, 33);
+    };
+    see();
+  }
   setState(s) { if (this.state !== s) { this.state = s; this.on({ type: 'state', state: s }); } }
 
   /** Malý náhled každých ~70 ms; teprve po ustálení se posílá plné rozlišení. */
@@ -76,10 +92,14 @@ export class Camera {
         const f = small();
         if (prev) {
           const mv = diff(f, prev), big = sw * sh * 0.08; this.motion = mv; this.trace?.(mv);
-          if (mv > 7) { calm = 0; dirty = true; if (mv > big) { hand = true; this.setState('hand'); } } else calm++;
+          if (mv > 7) { calm = 0; dirty = true; if (mv > big) { hand = true; this.visited = true; this.handAt = performance.now(); this.setState('hand'); } } else calm++;
           if (this.blind && hand) { // po přenastavení neznáme prázdný terč: ruka pryč a klid = šipky jsou venku
             dirty = false;
             if (calm >= 20) { hand = false; this.blind = false; busy = true; await this.rebase(); this.onBoard = 0; busy = false; prev = null; this.on({ type: 'empty' }); }
+          }
+          if (hand && !this.blind && !this.onBoard && calm >= 20) { hand = false; this.on({ type: 'visit' }); } // někdo byl u terče a nic v něm není
+          if (this.fell && !dirty && !again && calm >= 6 && performance.now() - this.fell.at > 500) { // spadla a na terči nic nepřibylo
+            const d = this.fell; this.fell = null; if (d.at - (this.handAt || 0) > 900 && performance.now() - d.at < 4000) this.on({ type: 'fall', fall: d, snap: this.before, prev: this.before, roi: r });
           }
           if (!dirty && done && calm % 12 === 11 && diff(f, done) > 7) dirty = true; // pomalá změna bez pohybu
           if (!dirty && again && calm >= 24) dirty = true; // nepřečtená změna: zkusí to znovu z čerstvých snímků
@@ -87,18 +107,21 @@ export class Camera {
             busy = true; dirty = false;
             const l = await this.frames(4), snap = this.snapshot(), after = small();
             if (diff(after, f) > 7) { dirty = true; calm = 0; busy = false; prev = after; setTimeout(tick, 60); return; } // ještě se to hýbe
-            const e = await this.ask('look', { list: l }, l); done = after; prev = after; calm = 0; busy = false;
+            let e = await this.ask('look', { list: l }, l); if (e.type === 'empty' && e.n === 1 && !this.visited) e = { type: 'dropped' }; // u terče nikdo nebyl: jediná šipka vypadla sama, kolo pokračuje
+            done = after; prev = after; calm = 0; busy = false;
             if (this.loop !== key) return;
-            if (e.type === 'dart') { e.snap = snap; e.prev = this.before; e.roi = r; odd = 0; this.onBoard++; this.setState('watch'); }
+            e.snap = snap; e.prev = this.before; e.roi = r;
+            if (e.type === 'dart') { odd = 0; this.onBoard++; this.setState('watch'); }
             else if (e.type === 'moved') { odd++; this.setState('moved'); if (odd >= 2) { odd = 0; await this.recover(); } }
             else this.setState(e.type === 'hand' ? 'hand' : 'watch');
             if (e.type === 'hand') { if (++odd > 14) { odd = 0; await this.recover(); } } else if (e.type !== 'moved') odd = 0;
-            if (e.type === 'empty') { this.onBoard = 0; hand = false; }
+            if (this.airNow) this.flight.settle(this.airNow); if (!['none', 'hand'].includes(e.type) || e.big) this.fell = null; // pád patřil k tomu, co se právě přečetlo
+            if (e.type === 'empty' || e.type === 'dropped') { this.onBoard = 0; hand = this.visited = false; } if (e.type === 'dart') this.visited = false;
             if (e.type === 'error') console.error(e.error);
-            if (['dart', 'none', 'empty', 'out', 'ready'].includes(e.type)) { this.before = snap; this.lost = null; } else if (e.type === 'hand') this.lost = { snap, prev: this.before, roi: r }; // záběr, ze kterého se šipka nepoznala
+            if (['dart', 'none', 'empty', 'dropped', 'out', 'ready'].includes(e.type)) { this.lost = e.type === 'none' ? { snap, prev: this.before, roi: r, none: true } : null; this.before = snap; } else if (e.type === 'hand') this.lost = { snap, prev: this.before, roi: r, why: e.why }; // záběr, ze kterého se šipka nepoznala
             again = e.type === 'hand' && !e.big ? again + 1 : 0;
             if (again > 3) { // ani po čtyřech pokusech to nejde přečíst: zeptá se hráče a další šipku čte samostatně
-              again = 0; await this.ask('accept'); this.before = snap; this.onBoard++; this.setState('watch'); this.on({ type: 'unread' });
+              again = 0; this.fell = null; await this.ask('accept'); this.before = snap; this.onBoard++; this.setState('watch'); this.on({ type: 'unread' });
             } else this.on(e);
           }
         }

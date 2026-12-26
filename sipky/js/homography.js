@@ -62,6 +62,8 @@ export function jacobian(h, x, y) {
 export const scaleH = (h, s) => norm([h[0] * s, h[1] * s, h[2] * s, h[3] * s, h[4] * s, h[5] * s, h[6], h[7], h[8]]);
 /** Přepočet mezi rozlišeními v indexech pixelů (střed pixelu = celé číslo). */
 export const rescaleH = (h, s) => shiftH(scaleH(h, s), s / 2 - 0.5, s / 2 - 0.5);
+/** Homografie do výřezu obrazu: levý horní roh (x, y), změna měřítka sx, sy. Střed bodu = celé číslo. */
+export function cropH(H, x, y, sx, sy) { const A = [sx, 0, (0.5 - x) * sx - 0.5, 0, sy, (0.5 - y) * sy - 0.5, 0, 0, 1], M = []; for (let i = 0; i < 3; i++) for (let j = 0; j < 3; j++) M.push(A[i * 3] * H[j] + A[i * 3 + 1] * H[3 + j] + A[i * 3 + 2] * H[6 + j]); return M; }
 export const shiftH = (h, dx, dy) => norm([h[0] + dx * h[6], h[1] + dx * h[7], h[2] + dx * h[8], h[3] + dy * h[6], h[4] + dy * h[7], h[5] + dy * h[8], h[6], h[7], h[8]]);
 
 /**

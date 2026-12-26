@@ -30,7 +30,7 @@ test('bez hodů platí obvyklá šipka, hráč má vlastní až od tří hodů',
   for (let i = 0; i < 80; i++) remember(store, 1, s); assert.equal(store[1].length, 60);
 });
 
-test('mimo se nikdy neohlásí bez otázky', () => {
+test('mimo se bez shody obou sítí neohlásí bez otázky', () => {
   const rad = BOARDS.soft155, e = (board, alt = []) => doubtMiss({ hit: { n: 0, m: 0 }, p: 0.97, board, alt: [{ d: { n: 0, m: 0 }, p: 0.97 }, ...alt], cands: [] }, rad);
   const a = Math.sin((-18 * Math.PI) / 180), b = Math.cos((-18 * Math.PI) / 180);
   const near = e([a * 1.03, b * 1.03]); assert.equal(label(near.hit), 'D5'); assert.equal(label(near.alt[1].d), '0'); assert.ok(near.p < 0.86);

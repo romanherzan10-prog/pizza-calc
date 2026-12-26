@@ -2,15 +2,15 @@
 import { BOARDS, dart, hitAt, label, value } from './board.js';
 import { LEVELS, throwAt } from './bot.js';
 import { Camera, closeup } from './camera.js';
-import { addDart, avg3, editDart, first9, mpr, newMatch, next, outPct, replay, undo } from './engine.js';
+import { addDart, avg3, editDart, first9, mpr, newMatch, next, outPct, reading, replay, undo } from './engine.js';
 import { GAMES, GAME_ORDER } from './games.js';
 import { apply, fromPoints } from './homography.js';
 import { rotateH } from './calibrate.js';
-import { complete, openRoom } from './online.js';
+import { complete, open as isOpen, openRoom } from './online.js';
 import { cleanCode, newCode, showCode, validCode } from './relay.js';
 import { Room } from './room.js';
 import { fullView } from './tracker.js';
-import { dartFor, forget, remember } from './learn.js';
+import { dartFor, fitShift, forget, remember } from './learn.js';
 import * as shots from './shots.js';
 import { COLORS, addPerson, db, optionsOf, person, record, save, totals, unrecord } from './store.js';
 import { boardSVG, esc, fit, icon, num, plural } from './ui.js';
@@ -263,7 +263,7 @@ async function handOk() {
 }
 async function camOk() {
   calKey++; const c = cal; toast('Zapamatuju si prázdný terč…', 4000);
-  await cam.arm(c, BOARDS[db.board].mm); note = null; caller.say(['ready']); const f = nextAfterCam; nextAfterCam = null;
+  await cam.arm(c, BOARDS[db.board].mm); aim(c); note = null; caller.say(['ready']); const f = nextAfterCam; nextAfterCam = null;
   if (!db.taught && f && !f.learn) return learnOpen(f); f?.(); // napoprvé nejdřív učení, jde přeskočit
 }
 
@@ -279,7 +279,7 @@ function learn() {
   const big = done ? (T.good === T.all ? 'Hotovo, všechna čísla jsem přečetl správně.' : `Hotovo. Napoprvé jsem správně přečetl ${T.good} z ${T.all}.`) : T.out ? 'Vyndej šipky z terče.' : n ? (n < 3 ? 'Házej dál, nebo zkontroluj čísla.' : 'Zkontroluj čísla.') : T.round === 1 ? 'Hoď tři šipky, každou do jiného čísla.' : `Hoď další tři. Kolo ${T.round} ze ${ROUNDS}.`;
   return `<header class="top"><button class="ib" data-a="learn-end" aria-label="Zpět">${icon('back')}</button><h1>Učení na tvých šipkách</h1></header>
   <main class="scroll pad learn"><p class="big" role="status">${big}</p>
-    ${done ? `<p class="about">Šipky už znám. Učím se dál i při hře, pokaždé když opravíš nebo potvrdíš číslo.${T.good < T.all ? ' Když to při hře nesedí, pošli ukázky z Nastavení. Podle nich se dá rozpoznávání doladit na tvůj terč.' : ''}</p>`
+    ${done ? `<p class="about">Šipky už znám. Učím se dál i při hře, pokaždé když opravíš nebo potvrdíš číslo.${T.good < T.all ? ' Když to při hře nesedí, pošli záběry z Nastavení. Podle nich se dá rozpoznávání doladit na tvůj terč.' : ''}</p>`
     : `${h.length > 1 && !n && !T.out ? `<div class="chips">${h.map((p) => `<button data-a="learn-who" data-v="${p.id}" aria-pressed="${p.id === T.who}" ${fill(p)}>${esc(p.name)}</button>`).join('')}</div>` : ''}
     ${n ? `<ul class="seen">${T.list.map((e, k) => `<li>${e.img ? `<img src="${e.img}" alt="Záběr ${k + 1}. šipky">` : '<span class="noimg">Bez záběru</span>'}<button class="read" data-a="learn-fix" data-v="${k}" aria-label="${k + 1}. šipka ${say2(label(e.d))}, opravit"><b>${say2(label(e.d))}</b><i>Opravit</i></button>${e.alt && !e.ok ? `<button class="or" data-a="learn-alt" data-v="${k}">Spíš ${say2(label(e.alt))}</button>` : ''}</li>`).join('')}</ul>` : `<p class="about">${T.round === 1 ? 'Aplikace řekne, co vidí, a ty jen zkontroluješ čísla. Zabere to dvě minuty.' : 'Zkus i jiná místa terče a těsné zásahy u drátku.'}</p>`}
     ${n < 3 && !T.out ? (T.missed ? `<button class="soft wide ask1" data-a="learn-lost">Tuhle šipku jsem nepřečetl. Zadej, co padlo</button>` : `<button class="link" data-a="learn-lost">Hodil jsem šipku a nic se nestalo</button>`) : ''}`}
@@ -291,9 +291,21 @@ const learnChip = () => (!cam.live ? 'Kamera je vypnutá' : cam.state === 'moved
 function lesson(e, d, who, sure) {
   if (!e || !who) return; const same = (a) => a.n === d.n && a.m === d.m, c = e.cands?.find((x) => x.s && same(x.d)); if (e.kept) { forget(db.learn, e.kept); e.kept = null; }
   if (c && (sure || e.p > 0.93)) remember(db.learn, who, (e.kept = c.s)); save();
-  e.id ||= Date.now().toString(36) + Math.random().toString(36).slice(2, 5); const r = e.roi;
-  shots.keep({ id: e.id, prev: e.prev, snap: e.snap, view: r && { H: r.H, rad: cam.cal?.rad, mm: cam.mm, w: r.ow, h: r.oh, cx: r.cx, cy: r.cy, f: r.f }, guess: e.hit ? label(e.hit) : null, truth: sure ? label(d) : null, p: e.p, tip: e.tip });
+  if (e.base && screen !== 'home') { const s = [+e.base[0].toFixed(4), +e.base[1].toFixed(4), d.n, d.m, sure ? 1 : 0]; if (e.spot) e.spot.splice(0, 5, ...s); else { e.spot = s; db.aim ||= { at: null, list: [] }; db.aim.list.push(s); if (db.aim.list.length > 120) db.aim.list.shift(); } }
+  shoot(e, d, sure);
 }
+/** Posun čtení platí, jen dokud telefon stojí zhruba na stejném místě. */
+function aim(c) {
+  const at = [[0, 1], [1, 0], [0, -1], [-1, 0]].flatMap(([x, y]) => apply(c.H, x, y).map((v) => +(v / c.W).toFixed(3)));
+  if (!db.aim?.at || db.aim.board !== db.board || db.aim.at.some((v, i) => Math.abs(v - at[i]) > 0.05)) db.aim = { at, board: db.board, list: [] }; tune();
+}
+const tune = () => { if (cam.cal && db.aim) cam.nudge(fitShift(db.aim.list, cam.cal.rad || BOARDS[db.board])); };
+/** Uloží záběr hodu. d = co je zapsané, sure = hráč to sám potvrdil nebo opravil. */
+function shoot(e, d, sure) {
+  parcel = null; e.id ||= Date.now().toString(36) + Math.random().toString(36).slice(2, 5); const r = e.roi;
+  shots.keep({ id: e.id, prev: e.prev, snap: e.snap, view: r && { H: r.H, rad: cam.cal?.rad, mm: cam.mm, w: r.ow, h: r.oh, cx: r.cx, cy: r.cy, f: r.f }, guess: e.hit ? label(e.hit) : e.how === 'fall' ? '0' : null, truth: sure ? label(d) : null, final: label(d), how: e.how, undone: e.undone, board: db.board, game: screen === 'learn' ? 'uceni' : M?.at, p: e.p, tip: e.tip, end: e.end, at3: e.board, alt: e.alt?.slice(0, 3).map((a) => [label(a.d), +a.p.toFixed(2)]), why: e.why, fall: e.fall, tilt: cam.tilt && +cam.tilt.toFixed(1) });
+}
+let parcel = null; // soubor se záběry připravený k odeslání
 function learnDart(e) {
   if (!T || T.round > ROUNDS) return; if (T.list.length >= 3 || T.out) { toast('Nejdřív potvrď čísla a vyndej šipky.'); return; }
   let img = null; try { img = closeup(e); } catch { /* jen náhled */ }
@@ -301,7 +313,7 @@ function learnDart(e) {
 }
 function learnOk() {
   for (const x of T.list) { T.all++; if (x.e.hit && x.e.hit.n === x.d.n && x.e.hit.m === x.d.m) T.good++; lesson(x.e, x.d, T.who, true); }
-  teach(T.who); T.list = []; T.missed = false; T.round++; db.taught = true; save(); T.out = cam.live && cam.onBoard > 0 && T.round <= ROUNDS; render();
+  teach(T.who); tune(); T.list = []; T.missed = false; T.round++; db.taught = true; save(); T.out = cam.live && cam.onBoard > 0 && T.round <= ROUNDS; render();
 }
 function learnEnd() { const f = T?.then; T = null; mult = 1; db.taught = true; save(); if (f) { cam.onBoard ? cam.rebase().then(f) : f(); } else { cam.stop(); awake(false); go('home'); } }
 const learnSheet = (k) => () => `<h2>${k === null ? 'Kam šipka padla?' : `${k + 1}. šipka: co opravdu padlo?`}</h2>${keypad()}<details class="tap"><summary>Ukázat na terči</summary>${boardSVG({ cls: 'pick' })}</details>`;
@@ -320,30 +332,57 @@ function onCam(e) {
   if (e.type === 'recovered') { toast('Telefon se pohnul, terč jsem našel znovu.'); return; }
   if (e.type === 'dart') {
     if (!S.over && !S.legWin && remote(S.cur)) { if (Date.now() - early > 8000) { early = Date.now(); toast('Ještě hází soupeř, tahle šipka se nepočítá.', 5000); caller.say(['wait'], { cut: true }); } return; }
-    if (S.waiting || away(S.cur)) return;
+    if (S.waiting) return instead(e); if (away(S.cur)) return;
     pulled = false; throwDart(e.hit, { x: +e.board[0].toFixed(4), y: +e.board[1].toFixed(4), auto: 1, p: +e.p.toFixed(2), alt: e.p < 0.88 ? e.alt.slice(1, 3).filter((a, k) => (!k || a.p > 0.08) && !(M.cfg.o.bull === 'fat' && a.d.n === 25 && e.hit.n === 25)).map((a) => label(a.d)) : [] });
-    seen.set(M.log.length - 1, Object.assign(e, { who: S.turns.concat(S.turn).findLast((t) => t.darts.some((x) => x.log === M.log.length - 1))?.player })); if (seen.size > 9) seen.delete(seen.keys().next().value);
+    watch(e);
     try { snaps.set(M.log.length - 1, closeup(e)); if (snaps.size > 12) snaps.delete(snaps.keys().next().value); } catch { /* jen náhled */ }
   }
-  if (e.type === 'unread' && !S.over && !S.waiting && !away(S.cur)) { unread++; caller.say(['confirm'], { cut: true }); if (!sheet) render(); return; }
+  if (e.type === 'fall' && !S.over && !S.waiting && !away(S.cur)) { pulled = false; throwDart(dart(0, 0), { auto: 1, how: 'fall' }); watch(Object.assign(e, { how: 'fall' })); return; } // odrazila se nebo spadla: hod mimo
+  if (e.type === 'unread' && !S.over && !S.waiting && !away(S.cur)) { unread.push({ ...(cam.lost || {}) }); gone = false; caller.say(['confirm'], { cut: true }); if (!sheet) render(); return; }
   if (e.type === 'empty' && S.over && unsure()) { pulled = true; return; }
-  if (e.type === 'empty' && !away(S.cur) && (S.turn.darts.length || S.legWin)) nextPlayer();
+  if (e.type === 'empty' && !away(S.cur) && (S.turn.darts.length || unread.length || S.legWin)) { fillTurn(e); return nextPlayer(); }
+  if ((e.type === 'visit' || e.type === 'dropped') && !S.over && !away(S.cur)) { // u terče někdo byl a nic v něm není
+    if (S.waiting) return nextPlayer(); if (!S.turn.darts.length && Date.now() - turnAt < 8000) return; gone = true; if (!sheet) render();
+  }
 }
+/** Zapsaný hod si pamatuje svůj záběr, dokud jde ještě opravit. */
+function watch(e, i = M.log.length - 1) { seen.set(i, Object.assign(e, { who: S.turns.concat(S.turn).findLast((t) => t.darts.some((x) => x.log === i))?.player })); if (seen.size > 9) { const k = seen.keys().next().value; keepShot(k); seen.delete(k); } }
+/** Čtvrtá šipka v kole nemůže být: domnělý pád byl omyl a místo něj platí tahle. */
+function instead(e) {
+  const f = S.turn.darts.length === 3 && !S.turn.bust && !S.legWin && !remote(S.cur) && S.turn.darts.findLast((x) => x.how === 'fall'); if (!f) return;
+  seen.delete(f.log); edit(f.log, e.hit); watch(e, f.log); update(false); caller.say(['fixed', dartKey(e.hit)], { cut: true }); render();
+}
+/** Šipky jsou venku a zapsané nejsou všechny tři. Zbytek kola se doplní jako mimo: buď ho kamera neviděla (fill), nebo viděla, ale nepřečetla (lost). */
+function fillTurn(e) {
+  const from = M.log.length; for (let ok = true; ok && !S.waiting && !S.over;) {
+    const l = unread.shift(), x = l ? { how: 'lost', hand: 1 } : { how: 'fill', auto: 1 }; if (M.online) ok = play({ t: 'd', d: { n: 0, m: 0 }, x }); else addDart(M, dart(0, 0), x);
+    if (ok) { S = replay(M); watch(l ? { ...l, how: 'lost' } : { prev: seen.get(turnFrom())?.prev || e.prev, snap: e.prev, roi: e.roi, how: 'fill' }); }
+  }
+  if (M.log.length > from) update();
+}
+const turnFrom = () => S.turn.darts[0]?.log;
 /** Nejstarší nejistá šipka z tohoto a předchozího kola, na kterou se má aplikace zeptat. */
-let pulled = false, early = 0, unread = 0; // unread = šipky, které kamera viděla, ale nepřečetla
+let pulled = false, early = 0, unread = [], gone = false, turnAt = 0; // unread = šipky, které kamera viděla, ale nepřečetla; gone = u terče někdo byl a nic v něm není
 function unsure() {
-  for (const T of [S.turns.filter((t) => t !== S.turn).at(-1), S.turn]) if (T && !remote(T.player)) { const k = T.darts.findIndex((e) => e.alt?.length); if (k >= 0) return { e: T.darts[k], k, T }; }
+  for (const T of [S.turns.filter((t) => t !== S.turn).at(-1), S.turn]) if (T && !remote(T.player)) { const k = T.darts.findIndex(isOpen); if (k >= 0) return { e: T.darts[k], k, T }; }
   return null;
 }
 const say2 = (l) => (l === '0' ? 'Mimo' : l === 'BULL' ? 'Bull' : l), worth = (l) => { const d = parseLabel(l); return d.m > 1 && d.n !== 25 ? value(d) : ''; };
 function ask() {
-  const q = unsure(); if (!q && unread && !S.waiting && !S.over && !away(S.cur)) return strange(); if (!q) return M.online && pulled && !S.waiting && !remote(S.cur) ? missing() : ''; const { e, k, T } = q, now = label(e.d);
-  return `<section class="ask" aria-label="Nejistá šipka"><p>${T !== S.turn && S.players.length > 1 ? `${esc(S.players[T.player].name)}, ` : ''}${k + 1}. šipka: co padlo?</p><button class="link" data-a="edit" data-v="${e.log}" data-k="${k}">Něco jiného</button>
+  const q = unsure(); if (!q && unread.length && !S.waiting && !S.over && !away(S.cur)) return strange(); if (!q) return (gone || (M.online && pulled)) && !S.waiting && !S.over && !away(S.cur) ? missing() : filled(); const { e, k, T } = q, now = label(e.d), whose = T !== S.turn && S.players.length > 1 ? `${esc(S.players[T.player].name)}, ` : '';
+  if (e.how === 'lost') return `<section class="ask lost" aria-label="Nepřečtená šipka"><p>${whose}${k + 1}. šipku jsem nepřečetl. Co padlo?</p>
+    <button class="pick2 word" data-a="pick" data-v="0" data-i="${e.log}"><b>Mimo</b></button><button class="pick2 word" data-a="edit" data-v="${e.log}" data-k="${k}"><b>Zadat</b></button></section>`;
+  return `<section class="ask" aria-label="Nejistá šipka"><p>${whose}${k + 1}. šipka: co padlo?</p><button class="link" data-a="edit" data-v="${e.log}" data-k="${k}">Něco jiného</button>
     ${[now, e.alt[0]].map((l) => `<button class="pick2" data-a="pick" data-v="${l}" data-i="${e.log}"><b>${say2(l)}</b>${worth(l) ? `<i>${worth(l)}</i>` : ''}</button>`).join('')}</section>`;
 }
 const strange = () => `<section class="ask" aria-label="Nepřečtená šipka"><p>Tuhle šipku jsem nepřečetl. Co padlo?</p><button class="link" data-a="nodart">Nic, šipka to nebyla</button>
     <button class="pick2 word" data-a="unread-miss"><b>Mimo</b></button><button class="pick2 word" data-a="pad"><b>Zadat</b></button></section>`;
-/** Online: šipky jsou venku, ale zapsané nejsou všechny tři. Kolo se předá až s celým skóre. */
+/** Doplněné „mimo“ z minulého kola jde jedním klepnutím opravit, dokud nepadne další šipka. */
+function filled() {
+  const T = S.turns.filter((t) => t !== S.turn).at(-1); if (!T || remote(T.player) || S.turn.darts.length || S.waiting) return ''; const l = T.darts.map((e, k) => [e, k]).filter(([e]) => e.how === 'fill'); if (!l.length) return '';
+  return `<section class="ask filled" aria-label="Doplněné šipky"><p>${S.players.length > 1 ? `${esc(S.players[T.player].name)}: ` : ''}${l.length > 1 ? `${['dvě', 'tři'][l.length - 2]} šipky` : `${l[0][1] + 1}. šipka`} mimo, neviděl jsem ${l.length > 1 ? 'je' : 'ji'}.</p><div>${l.map(([e, k]) => `<button class="soft" data-a="edit" data-v="${e.log}" data-k="${k}">Opravit${l.length > 1 ? ` ${k + 1}.` : ''}</button>`).join('')}</div></section>`;
+}
+/** U terče někdo byl nebo jsou šipky venku, ale zapsané nejsou všechny tři. */
 function missing() {
   const n = 3 - S.turn.darts.length;
   return `<section class="ask" aria-label="Chybějící šipky"><p>${n === 1 ? 'Kam padla třetí šipka?' : n === 2 ? 'Kam padly další dvě šipky?' : 'Zatím není zapsaná žádná šipka.'}</p><button class="link" data-a="still">Ještě házím</button>
@@ -358,10 +397,16 @@ function pick(l, i) {
 }
 /** Šipky mohly být venku dřív, než přišla odpověď na závěrečnou šipku; hra pak hned pokračuje. */
 function settled() { if (pulled && !(S.over && unsure())) { pulled = false; if (!S.over) return nextPlayer(); } render(); }
+/** Hráč vrátil šipku, kterou zapsala kamera: buď tam žádná nebyla, nebo je špatně. */
+function ghost() { const i = M.log.findLastIndex((e) => e.t === 'd'), e = seen.get(i); if (e && M.log[i].auto && !remote(e.who)) shoot(Object.assign(e, { undone: true }), M.log[i].d, false); seen.delete(i); }
+const readNow = () => reading(M.log, M.online ? db.net?.role : undefined), percent = (r) => `${Math.round((100 * r.ok) / r.n)} %`;
 const seen = new Map(); // události kamery k šipkám, které jdou ještě opravit
 const change = (i, d) => { taughtBy(i, d, true); return edit(i, d); };
 /** Potvrzená nebo opravená šipka naučí aplikaci něco nového. */
 function taughtBy(i, d, sure) { const e = seen.get(i); if (e && S.players[e.who] && !remote(e.who)) { lesson(e, d, S.players[e.who].id, sure); e.done = true; } }
+const keepShot = (i) => { const e = seen.get(i); if (e && !e.done && M.log[i]?.t === 'd') taughtBy(i, M.log[i].d, false); };
+/** Uloží záběry všech šipek, které na opravu ještě čekaly. */
+const keepShots = () => { for (const i of seen.keys()) keepShot(i); };
 const edit = (i, d) => (M.online ? play({ t: 'e', r: M.log[i].i, d: { n: d.n, m: d.m } }) : editDart(M, i, d));
 const camOn = () => cam.live && cam.state !== 'off';
 function camText() {
@@ -380,30 +425,30 @@ function start() {
 }
 function resume() { caller.unlock(); M = db.live; if (M.online && room?.N !== db.net) openNet(db.net, true); if (M.online && !pull()) { db.live = null; save(); return render(); } const run = () => { M.cam = cam.live; enter(false); }; if (M.cam && !cam.live) camOpen(run); else run(); }
 function enter(fresh) {
-  pulled = false;  awake(true); update(false); if (fresh) speak([{ k: 'turn', p: S.cur }], ['start']); go('match');
+  pulled = gone = false; unread = []; turnAt = Date.now(); awake(true); update(false); if (fresh) speak([{ k: 'turn', p: S.cur }], ['start']); go('match');
 }
 const canName = () => !!caller.voice();
-let doubt = false; // kamera vidí šipku mimo terč: místo „mimo“ si řekne o potvrzení
-function speak(says, pre = [], cut = false) { caller.say([...pre, ...script(S, says, db.voice, canName()).map((k) => (doubt && k === 'miss' ? 'confirm' : k))], { cut }); }
+let doubt = false; // kamera si u šipky mimo není jistá: po „mimo“ si řekne o potvrzení
+function speak(says, pre = [], cut = false) { caller.say([...pre, ...script(S, says, db.voice, canName()).flatMap((k) => (doubt && k === 'miss' ? ['miss', 'confirm'] : [k]))], { cut }); }
 function update(talk = true) {
   S = replay(M); S.game = M.cfg.game; db.live = S.over ? null : M; save(); if (M.online) S.me = S.players.findIndex((p) => p.side === db.net?.role);
   if (M.cam && !remote(S.cur)) teach(S.players[S.cur].id);
   if (talk) speak(S.says); clearTimeout(bot); clearTimeout(auto);
-  if (S.over) { record(M, S); if (!unsure()) auto = setTimeout(() => { if (S?.over && screen === 'match') go('result'); }, 1900); return; }
+  if (S.over) { record(M, S, readNow()); if (!unsure()) auto = setTimeout(() => { if (S?.over && screen === 'match') go('result'); }, 1900); return; }
   if (db.history.at(-1)?.at === M.at) unrecord(M);
   if (isBot(S.cur) && !S.legWin) bot = setTimeout(botStep, S.waiting ? 1500 : S.turn.darts.length ? 1150 : 1700);
-  else if (S.waiting && !camOn() && !remote(S.cur)) auto = setTimeout(nextPlayer, S.legWin ? 6000 : 2400);
+  else if (S.waiting && !remote(S.cur) && (!camOn() || (!cam.onBoard && S.turn.darts.every((e) => e.how === 'fall')))) auto = setTimeout(nextPlayer, S.legWin ? 6000 : camOn() ? 4000 : 2400); // z terče není co vyndat
 }
 function botStep() {
   if (screen !== 'match' || S.over) { bot = setTimeout(botStep, 800); return; } if (S.waiting) return nextPlayer();
   const t = throwAt(S.target || dart(20, 3), S.players[S.cur].bot); addDart(M, t.d, { x: +t.x.toFixed(4), y: +t.y.toFixed(4) }); update(); render();
 }
-function throwDart(d, extra = {}) { if (S.waiting || S.over) return; if (!extra.auto && unread) unread--; if (M.online) { if (!play({ t: 'd', d: { n: d.n, m: d.m }, x: extra })) return; } else addDart(M, d, extra); mult = 1; doubt = !!extra.auto && !d.n; update(); doubt = false; if (!extra.auto && cam.lost && camOn() && !remote(S.cur)) { lesson({ ...cam.lost }, d, S.players[S.cur].id, true); cam.lost = null; } if (M.online && pulled && S.waiting && camOn()) { clearTimeout(auto); auto = setTimeout(nextPlayer, 1300); } render(); navigator.vibrate?.(18); }
-function nextPlayer() { if (!S) return; unread = 0; for (const [i, e] of seen) if (!e.done && M.log[i]?.t === 'd') taughtBy(i, M.log[i].d, false); if (S.over) { clearTimeout(auto); return go('result'); } if (M.online) {
+function throwDart(d, extra = {}) { if (S.waiting || S.over) return; const lost = !extra.auto && camOn() && !remote(S.cur) ? unread.shift() || cam.lost : null; gone = false; if (!extra.auto && M.cam && camOn()) extra = { ...extra, hand: 1 }; if (M.online) { if (!play({ t: 'd', d: { n: d.n, m: d.m }, x: extra })) return; } else addDart(M, d, extra); mult = 1; doubt = !!extra.alt?.length && !d.n; update(); doubt = false; if (lost?.snap) { watch({ ...lost, how: 'hand' }); taughtBy(M.log.length - 1, d, true); if (lost === cam.lost) cam.lost = null; } if (M.online && pulled && S.waiting && camOn()) { clearTimeout(auto); auto = setTimeout(nextPlayer, 1300); } render(); navigator.vibrate?.(18); }
+function nextPlayer() { if (!S) return; unread = []; keepShots(); tune(); if (S.over) { clearTimeout(auto); return go('result'); } if (M.online) {
     if (!remote(S.cur) && !complete(S)) { if (!pulled) caller.say(['confirm']); pulled = true; clearTimeout(auto); return render(); } // skóre ještě není celé, soupeř počká
     if (!play({ t: 'n' })) return;
   } else next(M);
-  pulled = false; update(); render();
+  pulled = gone = false; turnAt = Date.now(); update(); render();
 }
 
 const marks = (n) => `<svg class="mk" viewBox="0 0 24 24" aria-label="${n} ze 3">${n > 0 ? '<path d="M6 18L18 6"/>' : ''}${n > 1 ? '<path d="M6 6l12 12"/>' : ''}${n > 2 ? '<circle cx="12" cy="12" r="10"/>' : ''}</svg>`;
@@ -418,7 +463,7 @@ function match() {
   const i = S.legWin && S.legWin.length === 1 ? S.legWin[0] : S.cur, p = S.players[i], T = S.turn, st = p.stat, x01 = M.cfg.game === 'x01', isC = M.cfg.game === 'cricket', manual = !M.cam, V = S.view[i];
   const slots = [0, 1, 2].map((k) => {
     const e = T.darts[k]; if (!e) return `<button class="slot empty${k === T.darts.length && !S.waiting ? ' now' : ''}" data-a="pad" ${S.waiting || remote(S.cur) ? 'disabled' : ''} aria-label="Zadat ${k + 1}. šipku"></button>`;
-    return `<button class="slot${e.alt?.length && !remote(T.player) ? ' maybe' : ''}" ${remote(T.player) ? 'disabled' : ''} data-a="edit" data-v="${e.log}" data-k="${k}" aria-label="${k + 1}. šipka ${label(e.d)}, opravit"><b>${label(e.d)}</b>${e.alt?.length && !remote(T.player) ? `<i>nebo ${e.alt[0] === '0' ? 'mimo' : e.alt[0]}?</i>` : e.d.m > 1 && e.d.n && e.d.n !== 25 ? `<i>${value(e.d)}</i>` : ''}</button>`;
+    return `<button class="slot${isOpen(e) && !remote(T.player) ? ' maybe' : ''}" ${remote(T.player) ? 'disabled' : ''} data-a="edit" data-v="${e.log}" data-k="${k}" aria-label="${k + 1}. šipka ${e.how === 'lost' ? 'nepřečtená' : say2(label(e.d))}, opravit">${e.how === 'lost' ? '<b>?</b>' : e.d.n ? `<b>${label(e.d)}</b>` : '<b class="word">Mimo</b>'}${e.alt?.length && !remote(T.player) ? `<i>nebo ${e.alt[0] === '0' ? 'mimo' : e.alt[0]}?</i>` : e.d.m > 1 && e.d.n && e.d.n !== 25 ? `<i>${value(e.d)}</i>` : ''}</button>`;
   }).join('');
   const g = M.cfg.game, sum = T.bust ? 0 : ['x01', 'countup', 'free', 'gotcha', 'finish'].includes(g) ? T.darts.reduce((s, e) => s + value(e.d), 0) : ['killer', 'clock'].includes(g) ? null : T.pts, others = S.players.map((q, k) => [q, k]).filter(([, k]) => k !== i);
   const line = S.over ? 'Konec zápasu' : S.legWin ? (remote(i) ? `Leg má ${p.name}` : 'Leg je tvůj') : T.bust ? 'Přehoz' : S.route ? S.route.map(label).join('  ') : g === 'killer' ? `${V.sub}${S.L.p[i].killer || !S.target ? '' : `  Tref ${label(S.target)}`}` : V.sub;
@@ -476,12 +521,19 @@ function result() {
     ...(isC ? [['Značky na kolo', (p) => num(mpr(p.stat), 2)]] : []), ['Nejlepší kolo', (p) => p.stat.high], ['Hozené šipky', (p) => p.stat.darts]];
   return `<div class="flood win" ${fill(one || P[0])}><header class="top"><button class="ib" data-a="home" aria-label="Domů">${icon('close')}</button><span class="ttl">${esc(titleOf())}</span></header>
     <div class="who"><span>${solo ? 'Hotovo' : one ? 'Vítěz' : w.length ? 'Remíza' : 'Bez vítěze'}</span><h1 class="score" data-fit><span>${esc(solo ? S.view[0].main || P[0].name : one ? one.name : w.map((i) => P[i].name).join(' a ') || 'Nikdo')}</span></h1></div></div>
-    <main class="scroll pad"><div class="tablewrap"><table class="stats"><thead><tr><th></th>${P.map((p) => `<th ${fill(p)}><i></i>${esc(p.name)}</th>`).join('')}</tr></thead><tbody>${rows.map(([n, f]) => `<tr><th>${n}</th>${P.map((p, i) => `<td>${esc(f(p, i))}</td>`).join('')}</tr>`).join('')}</tbody></table></div>
+    <main class="scroll pad">${readBox()}<div class="tablewrap"><table class="stats"><thead><tr><th></th>${P.map((p) => `<th ${fill(p)}><i></i>${esc(p.name)}</th>`).join('')}</tr></thead><tbody>${rows.map(([n, f]) => `<tr><th>${n}</th>${P.map((p, i) => `<td>${esc(f(p, i))}</td>`).join('')}</tr>`).join('')}</tbody></table></div>
     ${P.some((p) => p.stat.xy.length > 2) ? `<div class="maps">${P.filter((p) => p.stat.xy.length > 2).map((p) => `<figure>${boardSVG({ dots: p.stat.xy.map(([x, y]) => [x, y, color(p.color)]) })}<figcaption>${esc(p.name)}, ${plural(p.stat.xy.length, 'zásah', 'zásahy', 'zásahů')}</figcaption></figure>`).join('')}</div>` : ''}
     ${!M.online || (room && myLast()) ? '<button class="link" data-a="reopen">Poslední šipka nesedí, vrátit se do hry</button>' : ''}${M.online && !room ? '<p class="about">Soupeř už ze zápasu odešel.</p>' : ''}</main>
     <footer class="bar"><button class="soft" data-a="home">Jiná hra</button><button class="go" data-a="again" ${M.online && !room ? 'disabled' : ''}>${solo ? 'Hrát znovu' : 'Odveta'}</button></footer>`;
 }
-function finishFree() { S.over = { win: [] }; record(M, S); db.live = null; save(); go('result'); }
+/** Jak si v zápase vedla kamera a jedno klepnutí na odeslání záběrů, podle kterých se čtení doladí. */
+function readBox() {
+  const r = readNow(); if (r.n < 3) return '';
+  return `<section class="readbox"><p><b>${percent(r)}</b><span>šipek přečetla kamera správně, ${r.ok} z ${r.n}${r.ok < r.n ? `. ${plural(r.n - r.ok, 'opravenou', 'opravené', 'opravených')} jsem si zapamatoval i s fotkou` : ''}.</span></p><button class="soft wide" data-a="samples">Poslat záběry z terče</button></section>`;
+}
+/** Doplní na tlačítko, kolik hodů čeká na odeslání. */
+const showShots = () => shots.count().then((n) => document.querySelectorAll('[data-a="samples"]').forEach((b) => { b.textContent = n.fresh ? `Poslat záběry z terče (${n.fresh})` : n.all ? 'Záběry jsou odeslané' : 'Poslat záběry z terče'; }));
+function finishFree() { keepShots(); S.over = { win: [] }; record(M, S, readNow()); db.live = null; save(); go('result'); }
 
 /* ---------- statistiky a nastavení ---------- */
 let who = null;
@@ -498,6 +550,11 @@ function stats() {
   ${t.xy.length > 2 ? `<figure class="maps one">${boardSVG({ dots: t.xy.map(([x, y]) => [x, y, color(cur.color)]) })}<figcaption>Posledních ${plural(t.xy.length, 'zásah', 'zásahy', 'zásahů')} zapsaných kamerou</figcaption></figure>` : ''}
   <h2>Poslední hry</h2><ul class="hist">${db.history.slice(-25).reverse().map((h) => `<li><b>${esc(gameTitle(h.game, h.o))}</b><span>${h.players.map((p) => `${esc(p.name)} ${esc(p.main)}${p.win && h.players.length > 1 ? ' (výhra)' : ''}`).join(', ')}</span><time>${new Date(h.at).toLocaleDateString('cs-CZ', { day: 'numeric', month: 'numeric' })}</time></li>`).join('')}</ul>`}</main>`;
 }
+/** Úspěšnost čtení v posledních hrách. */
+function readings() {
+  const l = db.history.filter((h) => h.read?.n > 5).slice(-8); if (!l.length) return ''; const all = l.reduce((a, h) => ({ n: a.n + h.read.n, ok: a.ok + h.read.ok }), { n: 0, ok: 0 });
+  return `<div class="readbox"><p><b>${percent(all)}</b><span>šipek přečetla kamera správně${l.length > 1 ? `. Poslední hry: ${l.map((h) => percent(h.read)).join(', ')}` : ` v poslední hře, ${all.ok} z ${all.n}`}.</span></p></div>`;
+}
 function settings() {
   const v = db.voice, sw = (k, t, d) => `<label class="switch"><span><b>${t}</b><small>${d}</small></span><input type="checkbox" data-c="${k}" ${v[k] ? 'checked' : ''}></label>`;
   return `<header class="top"><button class="ib" data-a="back" aria-label="Zpět">${icon('back')}</button><h1>Nastavení</h1></header><main class="scroll pad">
@@ -506,13 +563,13 @@ function settings() {
     ${sw('left', 'Zbývající body', 'Než hráč hází, řekne, kolik mu chybí (od 170 níž).')}${sw('names', 'Jména hráčů', canName() ? 'Jména čte hlas telefonu.' : 'Telefon nemá český hlas, místo jména řekne „Hráč jedna“.')}${sw('cheer', 'Pochválit stovku a víc', 'Paráda od 100, fantazie od 140.')}
     <label class="field">Hlasitost<input type="range" min="0.2" max="1" step="0.1" value="${v.volume}" data-c="volume"></label><button class="soft wide" data-a="test">${icon('sound')}Vyzkoušet hlas</button></section>
   <section><h2>Terč</h2><div class="levels">${Object.entries(BOARDS).map(([k, b]) => `<button data-a="board" data-v="${k}" aria-pressed="${db.board === k}"><b>${b.name}</b></button>`).join('')}</div></section>
-  <section><h2>Rozpoznávání šipek</h2><p class="about">${learned() ? `Aplikace zná ${plural(learned(), 'tvůj hod', 'tvoje hody', 'tvých hodů')} a podle nich pozná délku a sklon šipek.` : 'Aplikace se zatím tvoje šipky neučila. Udělá to při prvním zaměření terče.'} Když čte čísla špatně, pošli ukázky. Je v nich jen výřez terče a čísla, žádná jména.</p>
-    <button class="soft wide" data-a="samples">Poslat ukázky z terče</button>${learned() ? '<button class="link" data-a="relearn">Zapomenout naučené šipky</button>' : ''}</section>
-  <section><h2>Kam s telefonem</h2><ol class="how"><li>Postav telefon na stativ nebo polici 0,7 až 1,2 m od terče, stranou od letu šipek.</li><li>Zadní kamera míří na terč šikmo, asi 25 až 50° od přímého pohledu. Zepředu šipka zakryje místo, kam dopadla.</li><li>V obraze musí být celý terč i s čísly.</li><li>Rozsviť na terč co nejrovnoměrněji. Nejlíp se poznají světlé nebo barevné hroty.</li><li>Po třetí šipce vyndej všechny šipky, hra sama přejde na dalšího hráče.</li></ol></section>
-  <section><h2>Data</h2><p class="about">Obraz z kamery se zpracuje v telefonu. Pár posledních záběrů terče v něm zůstane pro ukázky a odešlou se, jen když je sám pošleš. Hráči a výsledky zůstávají jen v tomhle zařízení. Při online zápase se soupeři posílají jména a hody, zašifrovaně přes veřejné servery.</p><button class="soft wide" data-a="wipe">Smazat historii her</button></section></main>`;
+  <section><h2>Rozpoznávání šipek</h2><p class="about">${learned() ? `Aplikace zná ${plural(learned(), 'tvůj hod', 'tvoje hody', 'tvých hodů')} a podle nich pozná délku a sklon šipek.` : 'Aplikace se zatím tvoje šipky neučila. Udělá to při prvním zaměření terče.'}</p>${readings()}
+    <button class="soft wide" data-a="samples">Poslat záběry z terče</button><p class="about">Každá hra uloží fotku každé šipky a to, jestli jsi ji opravil. Podle poslaných záběrů se čtení doladí na tvůj terč. V souboru je jen výřez terče a čísla, žádná jména.</p>${learned() ? '<button class="link" data-a="relearn">Zapomenout naučené šipky</button>' : ''}</section>
+  <section><h2>Kam s telefonem</h2><ol class="how"><li>Postav telefon na stativ nebo polici 0,7 až 1,2 m od terče, stranou od letu šipek.</li><li>Zadní kamera míří na terč šikmo, asi 25 až 50° od přímého pohledu. Zepředu šipka zakryje místo, kam dopadla.</li><li>V obraze musí být celý terč i s čísly.</li><li>Rozsviť na terč co nejrovnoměrněji. Nejlíp se poznají světlé nebo barevné hroty.</li><li>Po třetí šipce vyndej všechny šipky, hra sama přejde na dalšího hráče. Šipku, která v terči nezůstala, zapíše jako mimo.</li></ol></section>
+  <section><h2>Data</h2><p class="about">Obraz z kamery se zpracuje v telefonu. Záběry terče z her v něm zůstávají, zaberou nejvýš 150 MB a odešlou se, jen když je sám pošleš. Hráči a výsledky zůstávají jen v tomhle zařízení. Při online zápase se soupeři posílají jména a hody, zašifrovaně přes veřejné servery.</p><button class="soft wide" data-a="wipe">Smazat historii her</button></section></main>`;
 }
 const SCREENS = { home, learn, camera, match, result, stats, settings, online, join };
-after.match = netChip;
+after.match = netChip; after.result = after.settings = showShots;
 
 /* ---------- ovládání ---------- */
 const leaveCam = () => { calKey++; hand = null; cal = null; };
@@ -542,22 +599,23 @@ const A = {
   'learn-who': (v) => { T.who = +v; teach(T.who); render(); }, 'learn-ok': learnOk, 'learn-end': learnEnd, 'learn-more': () => { T.round = ROUNDS; T.out = cam.onBoard > 0; render(); },
   'learn-fix': (v) => { editing = +v; mult = 1; openSheet(learnSheet(+v)); }, 'learn-lost': () => { editing = null; mult = 1; openSheet(learnSheet(null)); },
   'learn-alt': (v) => { const x = T.list[+v]; x.d = x.alt; x.ok = true; navigator.vibrate?.(18); render(); },
-  samples: async () => {
-    const n = await shots.count(); if (!n) { toast('Zatím nejsou žádné záběry. Uloží se při učení a při hře s kamerou.', 4500); return; }
-    const f = await shots.pack({ board: db.board, learn: Object.values(db.learn).flat() });
-    if (navigator.canShare?.({ files: [f] })) { try { await navigator.share({ files: [f], title: 'Šipkomat, záběry z terče' }); return; } catch (e) { if (e.name === 'AbortError') return; } }
-    const a = Object.assign(document.createElement('a'), { href: URL.createObjectURL(f), download: f.name }); a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 60000); toast('Soubor je uložený ve stažených');
+  samples: async (_, b) => {
+    const n = await shots.count(); if (!n.fresh) { toast(n.all ? 'Všechny záběry už jsou odeslané. Další přibudou v příští hře.' : 'Zatím nejsou žádné záběry. Uloží se při učení a při hře s kamerou.', 4500); return; }
+    if (!parcel) { const was = b.textContent; b.textContent = 'Připravuji soubor…'; b.disabled = true; try { parcel = await shots.pack({ board: db.board, learn: Object.values(db.learn).flat(), read: db.history.filter((h) => h.read).slice(-40).map((h) => [h.at, h.read.n, h.read.ok]) }); } finally { b.disabled = false; b.textContent = was; } }
+    const { file: f, left, sent } = parcel, done = async () => { parcel = null; await sent(); showShots(); if (left) toast(`Zbývá ještě ${plural(left, 'hod', 'hody', 'hodů')}. Klepni znovu a pošli další soubor.`, 6000); };
+    if (navigator.canShare?.({ files: [f] })) { try { await navigator.share({ files: [f], title: 'Šipkomat, záběry z terče' }); return done(); } catch (e) { if (e.name === 'AbortError') return; if (e.name === 'NotAllowedError') { b.textContent = 'Soubor je připravený, pošli ho'; return; } } } // iPhone pustí sdílení jen hned po klepnutí
+    const a = Object.assign(document.createElement('a'), { href: URL.createObjectURL(f), download: f.name }); a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 60000); toast('Soubor je uložený ve stažených'); await done();
   },
   relearn: () => openSheet(() => `<h2>Zapomenout šipky?</h2><p class="about">Smaže naučené šipky i uložené záběry. Při dalším zaměření terče se aplikace učí znovu.</p><button class="go" data-a="relearn-yes">Zapomenout</button><button class="soft wide" data-a="sheet-close">Nechat</button>`),
-  'relearn-yes': () => { db.learn = {}; db.taught = false; save(); shots.wipe(); closeSheet(); toast('Šipky jsem zapomněl'); },
+  'relearn-yes': () => { db.learn = {}; if (db.aim) db.aim.list = []; tune(); db.taught = false; save(); shots.wipe(); closeSheet(); toast('Šipky jsem zapomněl'); },
   menu: () => openSheet(menu), mute: () => { db.voice.on = !db.voice.on; if (!db.voice.on) caller.stop(); save(); closeSheet(); toast(db.voice.on ? 'Hlasatel zapnutý' : 'Hlasatel vypnutý'); },
   recam: () => { sheet = null; cam.stop(); camOpen(() => { M.cam = true; update(false); go('match'); }); }, uncam: () => { cam.stop(); M.cam = false; sheet = null; update(false); render(); },
-  quit: () => { clearTimeout(bot); clearTimeout(auto); caller.stop(); cam.stop(); awake(false); go('home'); }, finish: finishFree,
-  undo: () => { pulled = false; if (M.online) { if (!play({ t: 'u', r: M.log.findLast((e) => e.t === 'd')?.i })) return; } else undo(M); caller.stop(); update(false); caller.say(['undo'], { cut: true }); render(); }, next: () => nextPlayer(),
+  quit: () => { keepShots(); clearTimeout(bot); clearTimeout(auto); caller.stop(); cam.stop(); awake(false); go('home'); }, finish: finishFree,
+  undo: () => { pulled = gone = false; ghost(); if (M.online) { if (!play({ t: 'u', r: M.log.findLast((e) => e.t === 'd')?.i })) return; } else undo(M); caller.stop(); update(false); caller.say(['undo'], { cut: true }); render(); }, next: () => nextPlayer(),
   pad: () => { editing = null; mult = 1; if (M.cam) openSheet(padSheet()); }, edit: (v, b) => { editing = +v; mult = 1; openSheet(padSheet(+v, +b.dataset.k)); },
-  nodart: () => { unread = 0; cam.lost = null; render(); }, 'unread-miss': () => throwDart(dart(0, 0)),
-  still: () => { pulled = false; render(); }, fill: () => { if (M.cam) A.pad(); else A.still(); },
-  missed: () => { while (!S.waiting && !S.over && play({ t: 'd', d: { n: 0, m: 0 } })) S = replay(M); update(); nextPlayer(); },
+  nodart: () => { unread.shift(); cam.lost = null; render(); }, 'unread-miss': () => throwDart(dart(0, 0)),
+  still: () => { pulled = gone = false; render(); }, fill: () => { if (M.cam) A.pad(); else A.still(); },
+  missed: () => { for (let ok = true; ok && !S.waiting && !S.over;) { if (M.online) ok = play({ t: 'd', d: { n: 0, m: 0 }, x: { hand: 1 } }); else addDart(M, dart(0, 0), { hand: 1 }); S = replay(M); } update(); nextPlayer(); },
   pick: (v, b) => pick(v, +b.dataset.i), fix: (v, b) => { editing = +b.dataset.i; entered(parseLabel(v)); }, mult: (v) => { mult = mult === +v ? 1 : +v; render(); },
   key: (v) => { const n = +v; entered(n === 0 ? dart(0, 0) : n === 50 ? dart(25, 2) : n === 25 ? dart(25, mult === 2 ? 2 : 1) : dart(n, mult)); },
   again: () => { if (M.online) { caller.unlock(); if (play({ t: 'again' }) && !room.ses.alive) toast('Odveta začne, jakmile ji soupeřův telefon potvrdí'); return; } const c = M.cfg; M = newMatch({ ...c, players: c.players.length > 1 ? [...c.players.slice(1), c.players[0]] : c.players, seed: 1 + (Date.now() % 1e6) }); M.cam = cam.live && setup().cam; snaps = new Map(); seen.clear(); enter(true); },

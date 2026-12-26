@@ -1,6 +1,8 @@
 // Učení na vlastních šipkách: z potvrzených hodů spočítá, jak dlouhé šipky jsou a v jakém sklonu v terči drží.
 // Vzorek = místo hrotu na terči a paprsek z kamery ke konci letky. Nezávisí na tom, kde telefon zrovna stojí.
 
+import { hitAt } from './board.js';
+
 export const BASE = [0, 0, 0.72, 0.1]; // obvyklá šipka: kolmo k terči, délka v poloměrech terče, rozptyl
 
 /** Paprsek kamery bodem obrazu v souřadnicích terče: [Cx, Cy, Cz, dx, dy, dz]. */
@@ -37,3 +39,21 @@ export function dartFor(store, who) {
 /** Přidá vzorek; nejstarší vypadávají. */
 export function remember(store, who, s, cap = 60) { const l = (store[who] ||= []); l.push(s); if (l.length > cap) l.shift(); return store; }
 export function forget(store, s) { const k = JSON.stringify(s); for (const l of Object.values(store)) { const i = l.findIndex((e) => JSON.stringify(e) === k); if (i >= 0) l.splice(i, 1); } }
+
+/* ---------- posun čtení na konkrétním terči ---------- */
+// Když mřížka nesedí úplně přesně nebo hroty mizí hloub v terči, čte kamera všechno o kousek vedle stejným směrem.
+// Z oprav se dá ten směr i velikost spočítat: hledá se posun, po kterém všechny známé šipky padnou do svých polí.
+const cells = [-1.2, -0.4, 0.4, 1.2];
+/** Jak dobře sedí šipka přečtená v (x, y) na pole n × m, když je čtení nepřesné o sd. */
+function fits(x, y, n, m, rad, sd) { let p = 0; for (const u of cells) for (const v of cells) { const d = hitAt(x + u * sd, y + v * sd, rad); if (d.n === n && d.m === m) p++; } return p / 16; }
+/**
+ * list = [[x, y, n, m, jistá]], x a y bez posunu; jistá = hráč ji sám opravil nebo potvrdil. Vrací [dx, dy] v poloměrech terče.
+ * Dokud opravy nemluví jasně jedním směrem, zůstane [0, 0].
+ */
+export function fitShift(list, rad, { sd = 0.022, reach = 0.02, need = 3.5 } = {}) {
+  if (list.length < 6) return [0, 0]; const l = list.slice(-90);
+  const score = (dx, dy) => l.reduce((a, [x, y, n, m, sure]) => a + (sure ? 1 : 0.6) * Math.log(0.06 + 0.94 * fits(x + dx, y + dy, n, m, rad, sd)), -(dx * dx + dy * dy) / (2 * reach * reach));
+  const zero = score(0, 0); let best = [0, 0], top = zero;
+  for (const step of [0.018, 0.007, 0.0025]) { const [a, b] = best; for (let i = -3; i <= 3; i++) for (let j = -3; j <= 3; j++) { const s = score(a + i * step, b + j * step); if (s > top) { top = s; best = [a + i * step, b + j * step]; } } }
+  return top - zero > need ? best.map((v) => +v.toFixed(4)) : [0, 0];
+}

@@ -16,9 +16,10 @@ export function makeCfg(o, h, g) {
 
 /* Co přijde z druhého telefonu, se pustí dál jen ve známém tvaru. */
 const int = (v, lo, hi) => (Number.isInteger(v) && v >= lo && v <= hi ? v : lo), id = (v) => (typeof v === 'string' && /^[a-z0-9]{1,12}$/.test(v) ? v : ''), coord = (v) => (Number.isFinite(v) ? Math.max(-3, Math.min(3, v)) : undefined);
+const LABEL = /^(BULL|25|0|[TD]?([1-9]|1\d|20))$/;
 const cleanDart = (d) => { const n = d?.n === 25 ? 25 : int(d?.n, 0, 20); return { n, m: n ? int(d?.m, 1, n === 25 ? 2 : 3) : 0 }; };
-const cleanXY = (e) => ({ ...(coord(e?.x) !== undefined && coord(e?.y) !== undefined ? { x: coord(e.x), y: coord(e.y) } : {}), ...(e?.auto ? { auto: 1 } : {}), ...(Array.isArray(e?.alt) && e.alt.length ? { alt: e.alt.filter((a) => /^(BULL|25|0|[TD]?([1-9]|1\d|20))$/.test(a)).slice(0, 2) } : {}) });
-const cleanEntry = (e) => ({ t: e?.t === 'n' ? 'n' : 'd', ...(e?.t === 'n' ? {} : { d: cleanDart(e?.d), ...cleanXY(e), ...(e?.fixed ? { fixed: true } : {}) }), i: id(e?.i), s: e?.s === 'h' ? 'h' : 'g' });
+const cleanXY = (e) => ({ ...(coord(e?.x) !== undefined && coord(e?.y) !== undefined ? { x: coord(e.x), y: coord(e.y) } : {}), ...(e?.auto ? { auto: 1 } : {}), ...(e?.hand ? { hand: 1 } : {}), ...(['fall', 'fill', 'lost'].includes(e?.how) ? { how: e.how } : {}), ...(Array.isArray(e?.alt) && e.alt.length ? { alt: e.alt.filter((a) => LABEL.test(a)).slice(0, 2) } : {}) });
+const cleanEntry = (e) => ({ t: e?.t === 'n' ? 'n' : 'd', ...(e?.t === 'n' ? {} : { d: cleanDart(e?.d), ...cleanXY(e), ...(e?.fixed ? { fixed: true } : {}), ...(LABEL.test(e?.was) ? { was: e.was } : {}) }), i: id(e?.i), s: e?.s === 'h' ? 'h' : 'g' });
 const cleanMe = (p) => ({ name: String(p?.name || 'Hráč').slice(0, 16), color: int(p?.color, 0, 7), ...(p?.plain ? { plain: true } : {}) });
 function cleanRules(o) {
   if (!Object.hasOwn(GAMES, o?.game)) throw new Error('neznámá hra'); const out = defaults(o.game);
@@ -32,7 +33,9 @@ function cleanMatch(m) {
 const cleanOp = (o) => ({ t: String(o.t), i: id(o.i), a: id(o.a), r: id(o.r), q: int(o.q, 0, 1e9), at: o.at, ...(o.d ? { d: cleanDart(o.d) } : {}), x: cleanXY(o.x) });
 
 /** Je skóre kola hotové? Tři šipky (nebo přehoz či zavření) a žádná nečeká na potvrzení. Dřív soupeř nesmí házet. */
-export const complete = (S) => S.waiting && !S.turn.darts.some((e) => e.alt?.length);
+export const complete = (S) => S.waiting && !S.turn.darts.some(open);
+/** Šipka, u které se ještě čeká na odpověď hráče. */
+export const open = (e) => !!e.alt?.length || e.how === 'lost';
 
 /** Provede tah v záznamu, když je pro danou stranu platný. */
 export function applyOp(m, op, side) {

@@ -17,6 +17,7 @@ onmessage = async ({ data: m }) => {
     else if (m.cmd === 'view') { await loaded; const v = tracker.setView(m.view); r = { tilt: v.tilt }; }
     else if (m.cmd === 'accept') tracker.accept();
     else if (m.cmd === 'teach') tracker.teach(m.dart);
+    else if (m.cmd === 'shift') tracker.shift(m.by);
     else if (m.cmd === 'rebase') tracker.rebase(m.list.map((b) => new Uint8ClampedArray(b)));
     else if (m.cmd === 'look') { r = tracker.look(m.list.map((b) => new Uint8ClampedArray(b))); }
   } catch (e) { r = { type: 'error', error: String(e?.stack || e) }; }

@@ -19,6 +19,8 @@ arg = lambda n, d: int(sys.argv[sys.argv.index(n) + 1]) if n in sys.argv else d
 SIZE, SPP = arg('--size', 960), arg('--samples', 12)
 MULTI, SHOTS = arg('--multi', 0), arg('--shots', 3)
 SETS = arg('--sets', 1)  # kolik trojic šipek hodit na tentýž terč (trénink sítě, která hledá šipku v celém obraze)
+FALL = arg('--fall', 0)  # kolik odražených šipek natočit jako video (30 snímků za vteřinu, rozmazané pohybem)
+MISS = arg('--miss', 0)  # kolik procent šipek skončí mimo bodované pole (okraj terče, rám, zeď)
 REAL = arg('--real', 0)  # 1 = tvrdší světlo, starší šipky se při dopadu nové pohnou, terč v hranatém rámu
 os.makedirs(OUT, exist_ok=True)
 
@@ -214,7 +216,7 @@ def scene(i):
     M = Matrix((xax, yax, zax)).transposed() @ Matrix.Rotation(math.radians(rng.uniform(-5, 5)), 3, 'Z')
     co.matrix_world = Matrix.Translation(pos) @ M.to_4x4()
     # ohnisko: terč (kruh čísel) zabere ~88-97 % výřezu
-    f = D / (2 * R * 1.27) * rng.uniform(.88, .97)
+    f = D / (2 * R * 1.27) * rng.uniform(.88, .97) * (.68 if FALL else 1)
     cam.sensor_width = 36; cam.lens = 36 * f; cam.clip_end = 20000; cam.clip_start = 1
     sc.render.resolution_x = sc.render.resolution_y = SIZE
     sc.render.engine = 'CYCLES'; sc.cycles.samples = SPP; sc.cycles.use_denoising = True; sc.cycles.device = 'CPU'; sc.render.use_persistent_data = True
@@ -244,18 +246,42 @@ def scene(i):
     truth = dict(id=i, size=SIZE, H=H.tolist(), rad=rad, cam=dict(theta=math.degrees(th_), phi=math.degrees(ph), D=D, f=f * SIZE), darts=[])
     sc.render.filepath = f'{OUT}/s{i:03d}_0.png'; bpy.ops.render.render(write_still=True)
     lean = ((rng.gauss(0, 3), 4), (rng.gauss(3, 4), 5)) if REAL else ((0, 6), (2, 7))  # každý hráč má svůj obvyklý sklon šipky
-    def place(x, y, st, shot):
+    def place(x, y, st, shot, z=0):
         e, objs = make_dart(rng, st)
         yaw, pitch = math.radians(rng.gauss(*lean[0])), math.radians(rng.gauss(*lean[1]))
         ax = Vector((math.tan(yaw), math.tan(pitch), 1)).normalized()
         e.rotation_mode = 'QUATERNION'
         e.rotation_quaternion = ax.to_track_quat('Z', 'Y') @ Quaternion((0, 0, 1), rng.uniform(0, math.pi / 2))
-        e.location = (x, y, 0)
+        e.location = (x, y, z)
         a = math.degrees(math.atan2(x, y)) % 360
         L = st['tip'] + st['barrel'] + st['shaft'] + st['fl'] - 4
-        p = Pm @ np.array([x, y, 0, 1]); pe = Pm @ np.array([x + ax.x * L, y + ax.y * L, ax.z * L, 1])
+        p = Pm @ np.array([x, y, z, 1]); pe = Pm @ np.array([x + ax.x * L, y + ax.y * L, z + ax.z * L, 1])
         truth['darts'].append(dict(x=x, y=y, seg=seg(math.hypot(x, y), a, rad), px=[p[0] / p[2], p[1] / p[2]], end=[pe[0] / pe[2], pe[1] / pe[2]], shot=shot))
         return e, objs
+    if FALL:
+        for k in range(rng.randint(0, 2)): place(*[rng.uniform(-.65, .65) * R for _ in 'xy'], st, 0)
+        sc.render.fps = 30; sc.render.use_motion_blur = True; sc.render.motion_blur_shutter = rng.uniform(.25, .5)
+        truth['falls'] = []
+        for q in range(FALL):
+            n0 = len(truth['darts']); rr, tt = R * rng.uniform(.1, 1.5), rng.uniform(0, 2 * math.pi); x, y = rr * math.cos(tt), rr * math.sin(tt)
+            e, objs = place(x, y, st, 0); del truth['darts'][n0:]
+            base = e.rotation_quaternion.copy(); vin = Vector((rng.uniform(-600, 600), rng.uniform(-2500, -800), -rng.uniform(11000, 16000)))
+            v = Vector((rng.gauss(0, 350), rng.gauss(0, 350), rng.uniform(250, 1500))); spin = Vector((rng.gauss(0, 7), rng.gauss(0, 7), rng.gauss(0, 7)))
+            off = rng.random() / 30; seqn = []; fr = 0
+            for fr in range(-3, 24):
+                for sub in (0, .5):
+                    t = (fr + sub) / 30 + off
+                    if t < 0: e.location = Vector((x, y, 3)) + vin * t; e.rotation_quaternion = base
+                    else:
+                        e.location = Vector((x, y, 3)) + v * t + Vector((0, -4905 * t * t, 0)); a = spin.length * t; e.rotation_quaternion = Quaternion(spin.normalized(), a) @ base
+                    e.keyframe_insert('location', frame=fr + 10 + sub); e.keyframe_insert('rotation_quaternion', frame=fr + 10 + sub)
+            for fr in range(-3, 24):
+                sc.frame_set(fr + 10); name = f's{i:03d}_f{q}_{fr + 3:02d}.png'; sc.render.filepath = f'{OUT}/{name}'; bpy.ops.render.render(write_still=True); seqn.append([name, fr / 30])
+                if e.location.y < -2.3 * R: break
+            truth['falls'].append(dict(x=x, y=y, frames=seqn))
+            for o in [*objs, e]: bpy.data.objects.remove(o)
+        json.dump(truth, open(f'{OUT}/s{i:03d}.json', 'w')); os.remove(tc); os.remove(th)
+        return
     if MULTI:
         for shot in range(1, SHOTS + 1):
             alive, spots = [], []
@@ -278,9 +304,12 @@ def scene(i):
         if group: x, y = rng.gauss(aim[0], 19), rng.gauss(aim[1], 19)
         else:
             rr, tt = R * 1.05 * math.sqrt(rng.random()), rng.uniform(0, 2 * math.pi); x, y = rr * math.cos(tt), rr * math.sin(tt)
+        z = 0
+        if MISS and rng.random() * 100 < MISS:
+            tt = rng.uniform(0, 2 * math.pi); rr = R * (rng.uniform(1.015, 1.28) if rng.random() < .75 else rng.uniform(1.36, 1.62)); x, y = rr * math.cos(tt), rr * math.sin(tt); z = 0 if rr < 1.3 * R else -36
         if REAL:
             for e, _ in stuck: e.rotation_quaternion = Quaternion((rng.gauss(0, 1), rng.gauss(0, 1), 0), math.radians(rng.gauss(0, 1.3))) @ e.rotation_quaternion
-        stuck.append(place(x, y, st, k + 1))
+        stuck.append(place(x, y, st, k + 1, z))
         sc.render.filepath = f'{OUT}/s{i:03d}_{k + 1}.png'; bpy.ops.render.render(write_still=True)
     json.dump(truth, open(f'{OUT}/s{i:03d}.json', 'w'))
     os.remove(tc); os.remove(th)

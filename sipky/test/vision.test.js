@@ -57,7 +57,9 @@ test('šipka po šipce, ruka, vyndání a prázdný terč', () => {
   assert.equal(look(D, (x, y) => (x > 430 && y > 200 && y < 420 ? [205, 160, 135] : null)).type, 'hand');
   assert.equal(look([D[0], D[2]]).type, 'out');
   const e = look(); assert.equal(e.type, 'empty');
-  assert.equal(look([D[1]]).type, 'dart');
+  const p = look([D[1]]); assert.equal(p.type, 'dart'); assert.deepEqual(p.base, p.board);
+  look(); t.shift([0.03, -0.02]); const q = look([D[1]]); // posun naučený z oprav: čtení se posune, syrová poloha zůstane
+  assert.ok(Math.hypot(q.base[0] - p.base[0], q.base[1] - p.base[1]) < 0.01); assert.ok(Math.abs(q.board[0] - q.base[0] - 0.03) < 1e-9 && Math.abs(q.board[1] - q.base[1] + 0.02) < 1e-9);
 });
 test('doostření, posunutý terč a blikající displej šipku neschovají', () => {
   const net = unpack(JSON.parse(fs.readFileSync(new URL('../js/tipnet.json', import.meta.url)))), t = new Tracker(net), r = roiFor(cal.H, cal.rad, mm, W, H, { pxmm: 9 });

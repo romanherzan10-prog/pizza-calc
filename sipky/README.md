@@ -1,7 +1,7 @@
 # Šipkomat
 
 Telefon na stojánku sleduje terč na soft šipky, pozná každý hod, počítá hru a hlásí ho česky nahlas.
-Webová aplikace bez vlastního serveru a bez účtu. Obraz z kamery se zpracuje v telefonu a ven jde, jen když hráč sám pošle ukázky.
+Webová aplikace bez vlastního serveru a bez účtu. Obraz z kamery se zpracuje v telefonu a ven jde, jen když hráč sám pošle záběry.
 Hráči a statistiky zůstávají v telefonu.
 
 ## Jak se to používá
@@ -14,12 +14,27 @@ Hráči a statistiky zůstávají v telefonu.
 5. Házet. Po třetí šipce je vyndat, tím přijde na řadu další hráč.
 
 Když si kamera není jistá, nabídne dvě nejpravděpodobnější čísla a stačí klepnout na to správné. Otázka zůstane
-i po vyndání šipek a na odpověď počká i závěrečná šipka. Všechno jde zadat i ručně. „Mimo“ aplikace nikdy
-neohlásí sama, vždycky se zeptá a nabídne nejbližší pole.
+i po vyndání šipek a na odpověď počká i závěrečná šipka. Všechno jde zadat i ručně.
 
-Potvrzené a opravené hody ji učí dál: z nich si počítá délku a sklon šipek každého hráče. Posledních 60 hodů se
-ukládá i se záběrem před a po. V Nastavení je jde tlačítkem „Poslat ukázky z terče“ poslat jako jeden soubor,
-podle kterého se dá rozpoznávání doladit na skutečném terči (`tools/samples.mjs`).
+### Šipky mimo terč
+
+- **Zapíchnutá vedle** (okraj s čísly, rám, zeď): přečte se jako každá jiná a ohlásí se „mimo“. Bez otázky jen tehdy, když
+  hrot jasně za okrajem vidí obě sítě, jinak aplikace nabídne i nejbližší pole.
+- **Odražená nebo spadlá**: na terči po ní nic nezůstane, proto se v každém snímku kamery hledá samotný pád (`js/flight.js`).
+  Zapíše se a ohlásí hned. Když pak přijde čtvrtá šipka, byl pád omyl a nahradí ho.
+- **Co kamera neviděla vůbec**, doplní se jako mimo při vyndání šipek, aby kolo mělo tři šipky. Pod skóre zůstane do dalšího
+  hodu poznámka s tlačítkem Opravit. Šipka, kterou kamera viděla a nepřečetla, se neztratí: aplikace se na ni zeptá.
+
+### Učení a záběry z her
+
+Opravené a potvrzené hody učí aplikaci dál. Počítá z nich délku a sklon šipek každého hráče a pozná, když na daném terči
+čte všechno o kousek vedle stejným směrem (`fitShift` v `js/learn.js`); čtení pak o ten kousek posune. V simulaci
+s mřížkou posunutou o 6 mm to po třiceti šipkách zvedlo úspěšnost ze 72 na 87 %, u přesné mřížky nemění nic.
+
+Každá hra ukládá do telefonu záběr před a po každé šipce, co aplikace četla a co hráč nechal zapsané. Výsledek zápasu
+a Nastavení ukazují, kolik procent šipek přečetla správně. Tlačítko „Poslat záběry z terče“ udělá jeden soubor z hodů,
+které ještě neodešly, opravené mají přednost. Úložiště má strop 150 MB, pak se mažou nejdřív odeslané a správně
+přečtené. Soubor přehraje a vyhodnotí `node tools/samples.mjs soubor.txt`.
 
 ## Jak přesně čte
 
@@ -28,11 +43,16 @@ displej, LED kruh, blikající světlo, pohnutý terč, starší šipky zhoupnut
 
 | Telefon ze strany | šipek | první číslo správně | zapsáno špatně bez otázky | nepřečteno |
 | --- | --- | --- | --- | --- |
-| 25–45° | 486 | 90 % | 0 % | 1 % |
+| 25–45° | 486 | 92 % | 0 % | 1 % |
 | pod 25° | 243 | 78 % | 5 % | 7 % |
-| 45° a víc | 243 | 77 % | 3 % | 3 % |
+| 45° a víc | 243 | 79 % | 3 % | 3 % |
 
 Zbytek jsou šipky, na které se aplikace zeptá. Naučený sklon šipek hráče v simulaci přesnost měřitelně nezvedl.
+
+Na scénách, kde část šipek trčí vedle terče (24 scén, 648 hodů ve stejných devíti podmínkách), je správně 80 %, bez otázky
+špatně 1 % a nepřečteno 11 %. Nepřečtené se doplní nebo se na ně aplikace zeptá. Odraženou šipku pozná pád v 52 z 65 případů.
+Na skutečném terči tahle čísla změřená nejsou, hráč hlásil opravu asi jedné šipky ze tří. Skutečnou úspěšnost ukazuje
+aplikace po každé hře.
 
 ## Hry
 
@@ -73,6 +93,7 @@ Po změně souborů zvednout číslo `V` v `sw.js`, jinak zůstane v telefonech 
 | `js/boardnet.js`, `js/boardnet.json` | druhá síť, která se dívá na celý terč a odliší novou šipku od stínu, displeje a zhoupnuté starší šipky |
 | `js/learn.js`, `js/shots.js` | učení z potvrzených hodů, ukládání záběrů a jejich odeslání |
 | `js/tracker.js` | z porovnání dělá události: šipka, ruka, vyndáno, telefon se pohnul |
+| `js/flight.js` | pozná pád odražené šipky v pohybu |
 | `js/camera.js`, `js/worker.js` | kamera, čekání na klidný obraz, výpočty mimo hlavní vlákno |
 | `js/engine.js`, `js/games.js`, `js/checkout.js`, `js/bot.js` | pravidla her, zavírání, soupeř |
 | `js/voice.js`, `audio/` | hlasatel: nahrané české klipy, jména čte hlas telefonu |

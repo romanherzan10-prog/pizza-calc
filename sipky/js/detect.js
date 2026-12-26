@@ -111,12 +111,12 @@ export function warp(f, m) {
 }
 /** Přenese snímek f přesně na snímek ref (stejný terč, stejná poloha). Když to nejde, vrátí null. */
 export function align(ref, f, view) { const m = register(ref, f, view.mask ||= boardMask(view, 1.28)); return m && warp(f, m); }
-/** Srovná ostrost obou snímků (telefon mezi hody doostřuje): ostřejší se lehce rozmaže. */
+/** Srovná ostrost obou snímků (telefon mezi hody doostřuje): ostřejší se rozmaže. Víc než pět kroků jen při zjevném přeostření. */
 export function matchBlur(ref, cur) {
   const { w, h } = ref, energy = (f) => { const R = f.c[1]; let l = []; for (let y = 4; y < h - 4; y += 3) for (let x = 4; x < w - 4; x += 3) { const i = y * w + x; l.push(Math.abs(R[i + 1] - R[i - 1]) + Math.abs(R[i + w] - R[i - w])); } l = Float32Array.from(l).sort(); let s = 0, n = 0; for (let i = (l.length * 0.6) | 0; i < l.length * 0.97; i++) { s += l[i]; n++; } return s / n; };
   const soft = (f) => { const o = frameOf(w, h); for (let k = 0; k < 3; k++) { const s = f.c[k], t = new Float32Array(w * h), d = o.c[k]; for (let i = 1; i < w * h - 1; i++) t[i] = 0.25 * (s[i - 1] + s[i + 1]) + 0.5 * s[i]; for (let i = w; i < w * (h - 1); i++) d[i] = 0.25 * (t[i - w] + t[i + w]) + 0.5 * t[i]; for (let x = 0; x < w; x++) { d[x] = s[x]; d[w * (h - 1) + x] = s[w * (h - 1) + x]; } } return o; };
   let a = energy(ref), b = energy(cur);
-  for (let n = 0; n < 5 && Math.max(a, b) > 1.05 * Math.min(a, b); n++) { if (a > b) { const f = soft(ref), e = energy(f); if (Math.abs(e - b) >= Math.abs(a - b)) break; ref = f; a = e; } else { const f = soft(cur), e = energy(f); if (Math.abs(e - a) >= Math.abs(a - b)) break; cur = f; b = e; } }
+  for (let n = 0; n < 24 && Math.max(a, b) > (n === 5 ? 1.2 : 1.05) * Math.min(a, b); n++) { if (a > b) { const f = soft(ref), e = energy(f); if (Math.abs(e - b) >= Math.abs(a - b)) break; ref = f; a = e; } else { const f = soft(cur), e = energy(f); if (Math.abs(e - a) >= Math.abs(a - b)) break; cur = f; b = e; } }
   return [ref, cur];
 }
 
@@ -255,7 +255,7 @@ export function compare(view, ref, cur0, { net = null, quick = false, gate = nul
   for (let i = 0; i < n; i++) E[i] = dil[i] > 2 ? 1 : 0;
   const comps = components(E, w, h).map((px) => { const p = px.filter((i) => B[i]); let m = 0, q = 0; for (const i of p) { m += Math.min(D[i], 25) * (Z[i] === 2 ? 1 : 0.15); if (Z[i] === 2) q++; } return { p, m, q }; }), minPx = 40 * s * s;
   comps.sort((a, b) => (b.q >= minPx) - (a.q >= minPx) || b.m - a.m);
-  if (!comps.length || comps[0].q < minPx) return { kind: 'none', ...base };
+  if (!comps.length || comps[0].q < minPx) return (!quick && net && beside(view, ref, cur, D, sh, comps, base, { net, known, empty, gate })) || { kind: 'none', ...base };
   // připojí další kusy ležící na ose
   const toPts = (p) => p.map((i) => [i % w, (i / w) | 0, Math.min(D[i], 12) * (Z[i] === 2 ? 1 : 0.15)]);
   let pts = toPts(comps[0].p), ax = pca(pts);
@@ -270,10 +270,29 @@ export function compare(view, ref, cur0, { net = null, quick = false, gate = nul
   if (gate?.(pts) && !(seen?.none < 0.1 && seen.peaks[0]?.p > 0.6)) return { kind: 'gone', ...base, pts };
   // hledání osy bere všechny větší kusy, ne jen hlavní skupinu
   const M = new Uint8Array(n); for (const c of comps) if (c.p.length > 7 * s * s && (c.q > 4 * s * s || c.used)) for (const i of c.p) M[i] = 1; // kusy úplně mimo terč se nepočítají
-  const fit = traceDart(view, ref, cur, D, sh, M, pts, net, known, empty, seen); if (fit && seen) { fit.agree = seen.near(...fit.board); fit.none = seen.none; fit.firm = seen.none < 0.15 && fit.agree > 0.5; } // obě sítě se shodnou na stejném místě
+  const fit = traceDart(view, ref, cur, D, sh, M, pts, net, known, empty, seen); if (fit && seen) { fit.agree = seen.near(...fit.board); fit.none = seen.none; fit.near = seen.peaks[0]?.at; fit.firm = seen.none < 0.15 && fit.agree > 0.5; } // obě sítě se shodnou na stejném místě
   let size = 0; for (const [x, y] of pts) size += Z[y * w + x] === 2 ? 1 : 0.15; // displej vedle terče do velikosti šipky nepatří
   return fit ? { kind: 'dart', ...base, ...fit, pts, size: size / (s * s) } : { kind: 'none', ...base };
 }
+
+/**
+ * Na terči se nic nezměnilo. Nezapíchla se šipka vedle, do okraje, rámu nebo do zdi? Displej a světla se tam mění
+ * také, proto musí změna mít tvar, délku i směr šipky a hrot musí ležet mimo bodované pole.
+ */
+function beside(view, ref, cur, D, sh, comps, base, { net, known, empty, gate }) {
+  const { w, h } = view, s = view.pxmm, v = { ...view, zone: null }, pt = (p) => p.map((i) => [i % w, (i / w) | 0, Math.min(D[i], 12)]);
+  const big = comps.filter((c) => c.p.length > 150 * s * s && c.p.length < 5200 * s * s).sort((a, b) => b.p.length - a.p.length).slice(0, 3); let best = null;
+  for (const c of big) {
+    let pts = pt(c.p), ax = pca(pts); const M = new Uint8Array(w * h);
+    for (const e of comps) { if (e === c || e.p.length < 9 * s * s) continue; const q = pca(pt(e.p)), ex = q.x - ax.x, ey = q.y - ax.y; if (Math.abs(-ex * ax.dy + ey * ax.dx) < 6 * s && Math.abs(ex * ax.dx + ey * ax.dy) < 140 * s) { pts = pts.concat(pt(e.p)); ax = pca(pts); } }
+    if (gate?.(pts)) return { kind: 'gone', ...base, pts };
+    for (const [x, y] of pts) M[y * w + x] = 1;
+    const o = traceDart(v, ref, cur, D, sh, M, pts, net, known, empty, null); if (o && Math.hypot(...o.board) > 1 && (!best || o.score > best.score)) best = { ...o, pts };
+  }
+  return best && best.score > OUTSIDE ? { kind: 'dart', ...base, ...best, beside: true, size: best.pts.length / (s * s) } : null;
+}
+/** Od jakého skóre se věc vedle terče bere jako šipka. */
+const OUTSIDE = -4;
 
 /** Možné osy šipky: přímky přes tenké části změny (hrot, tělo, násadka). Letky se vyříznou. */
 export function axes(view, D, M, max = 7) {
@@ -335,7 +354,7 @@ function traceDart(view, ref, cur, D, sh, M, group, net, known = [], empty = nul
     let r = null, k = s;
     if (net) { k = localScale(view, ax.x + ax.dx * (end - 0.9 * nominal), ax.y + ax.dy * (end - 0.9 * nominal)); const views = []; for (const u of fine ? [0, 0.9, -0.9] : [0]) { const x = strip(view, u ? { ...ax, x: ax.x - ax.dy * u * k, y: ax.y + ax.dx * u * k } : ax, end, k, nominal, ref, cur, D, sh); views.push(x); if (fine) views.push(mirror(x)); } r = locate(net, views, { len: nominal / k, sd: sdLen, see: seen && ((t) => { const a = end - t * k, [x, y] = apply(view.inv, ax.x + ax.dx * a, ax.y + ax.dy * a); return SEE * Math.log(seen.near(x, y, 1.6) + 0.01); }) }); }
     else { let q = 230 + Math.round(end / s), gap = 0, lo = q; for (; q > 0 && gap < 12; q--) if (bins[q] > thr) { lo = q; gap = 0; } else gap++; r = { t: end / s - (lo - 230), p: 0.4, sd: 5 }; }
-    s = k; const tip = end - r.t * s, X = ax.x + ax.dx * tip, Y = ax.y + ax.dy * tip, [px, py] = apply(view.inv, X, Y); if (Math.hypot(px, py) > 1.5) return null;
+    s = k; const tip = end - r.t * s, X = ax.x + ax.dx * tip, Y = ax.y + ax.dy * tip, [px, py] = apply(view.inv, X, Y); if (Math.hypot(px, py) > 1.9) return null;
     // odchylka od kolmice (rad) a podíl vysvětlené změny
     const N = tail(px, py), ex = ax.x + ax.dx * end, ey = ax.y + ax.dy * end, dev = (Math.hypot(ex - N[0], ey - N[1]) / (lz * view.mm * s)) * Math.min(1.6, BASE[3] / ls);
     let got = 0, wing = 0; const L = (end - tip) / s;

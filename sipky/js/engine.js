@@ -1,6 +1,6 @@
 // Zápas = nastavení + záznam událostí. Stav se vždy dopočítá přehráním záznamu,
 // takže „zpět“ i oprava kterékoli šipky dají správný výsledek ve všech hrách.
-import { dart, value } from './board.js';
+import { dart, label, value } from './board.js';
 import { GAMES } from './games.js';
 
 /** cfg = { game, o: volby, players: [{ id, name, bot }], legs, sets, seed } */
@@ -49,7 +49,7 @@ export function replay(match) {
       const c = ctx(), T = S.turn, st = S.players[T.player].stat;
       if (cfg.game === 'x01') { const q = S.L.p[T.player]; if (q.open && G.route(S.L, T.player, c, 1)) { st.tries++; T.tried = true; } }
       const r = G.dart(S.L, T.player, d, c);
-      T.darts.push({ d, x: e.x, y: e.y, alt: e.alt, auto: e.auto, pts: r.pts, log: log.indexOf(e) });
+      T.darts.push({ d, x: e.x, y: e.y, alt: e.alt, auto: e.auto, how: e.how, pts: r.pts, log: log.indexOf(e) });
       const key = d.n ? d.n + 'x' + d.m : '0'; st.hits[key] = (st.hits[key] || 0) + 1; if (e.x !== undefined) st.xy.push([e.x, e.y]);
       st.marks += r.marks || 0; if (r.bust) { T.bust = true; } else T.pts += r.pts;
       S.says.push({ k: 'dart', d, pts: r.pts, last: r.close || T.darts.length === 3, bust: r.bust, note: r.note });
@@ -81,7 +81,12 @@ export const addDart = (m, d, extra = {}) => { m.log.push({ t: 'd', d: { n: d.n,
 export const next = (m) => { m.log.push({ t: 'n' }); return m; };
 /** Zpět: ubere poslední šipku (i přes hranici kola). */
 export function undo(m) { while (m.log.length && m.log[m.log.length - 1].t === 'n') m.log.pop(); m.log.pop(); return m; }
-export function editDart(m, index, d) { const e = m.log[index]; if (e?.t === 'd') { m.log[index] = { t: 'd', d: { n: d.n, m: d.m }, fixed: true, ...(e.i ? { i: e.i, s: e.s } : {}), ...(e.d.n === d.n && e.d.m === d.m && e.x !== undefined ? { x: e.x, y: e.y, auto: e.auto } : {}) }; } return m; }
+export function editDart(m, index, d) { const e = m.log[index]; if (e?.t === 'd') { m.log[index] = { t: 'd', d: { n: d.n, m: d.m }, fixed: true, ...(e.i ? { i: e.i, s: e.s } : {}), ...(e.hand ? { hand: 1 } : {}), ...(e.d.n === d.n && e.d.m === d.m ? { ...(e.x !== undefined ? { x: e.x, y: e.y } : {}), ...(e.auto ? { auto: e.auto } : {}), ...(e.was ? { was: e.was } : {}) } : e.auto || e.was ? { was: e.was || label(e.d) } : {}) }; } return m; }
+/** Jak kamera četla: n = šipky hozené před kamerou, ok = zapsané bez opravy. side = jen moje šipky v online zápase. */
+export function reading(log, side) {
+  let n = 0, ok = 0; for (const e of log) if (e.t === 'd' && (side === undefined || e.s === side) && (e.auto || e.was || e.hand)) { n++; if (e.auto && !e.was && e.how !== 'lost') ok++; }
+  return { n, ok };
+}
 
 export const avg3 = (s) => (s.darts ? (s.pts / s.darts) * 3 : 0);
 export const first9 = (s) => (s.firstN ? (s.first / s.firstN) * 3 : 0);
