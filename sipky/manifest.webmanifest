@@ -1,0 +1,10 @@
+{
+  "name": "Šipkomat", "short_name": "Šipkomat", "lang": "cs", "dir": "ltr", "id": "/", "start_url": "./", "scope": "./", "display": "standalone", "orientation": "any",
+  "description": "Telefon sleduje terč na soft šipky, sám zapisuje hody a hlásí je nahlas.",
+  "background_color": "#143C45", "theme_color": "#143C45", "categories": ["sports", "games"],
+  "icons": [
+    { "src": "icons/icon-192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "icons/icon-512.png", "sizes": "512x512", "type": "image/png" },
+    { "src": "icons/icon-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ]
+}

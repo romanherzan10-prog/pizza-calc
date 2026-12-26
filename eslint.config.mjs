@@ -12,6 +12,8 @@ const eslintConfig = defineConfig([
     "out/**",
     "build/**",
     "next-env.d.ts",
+    // Šipkomat je samostatná aplikace bez Reactu a bez sestavení.
+    "sipky/**",
   ]),
 ]);
 
